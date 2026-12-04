@@ -47,6 +47,10 @@ _QS = 8   # số đoạn cho 1/4 cung tròn khi buffer
 
 
 # ================================================================ hình học
+
+UNSURE_SOURCES = ("estimated", "tentative")  # nguồn kích thước chưa tin cậy
+
+
 def _polys(geom) -> list[SPoly]:
     if geom is None or geom.is_empty:
         return []
@@ -252,6 +256,8 @@ class _Builder:
         L = c.length if c.length else r["default_comp_size"]
         W = c.width if c.width else r["default_comp_size"]
         H = c.height if c.height is not None else r["default_comp_height"]
+        if c.dims_source in UNSURE_SOURCES and c.height is not None:
+            H = float(H) + float(r.get("comp_unsure_extra_z") or 0.0)
         return float(L), float(W), float(H)
 
     # ------------------------------------------------------------ kiểm tra dữ liệu
@@ -262,6 +268,12 @@ class _Builder:
                       f"{'…' if len(missing) > 12 else ''} — dùng kích thước giả định "
                       f"{fmt(self.r['default_comp_size'])}×{fmt(self.r['default_comp_size'])}"
                       f"×{fmt(self.r['default_comp_height'])} mm, cần kiểm tra lại.")
+        unsure = sorted({c.package or c.ref for c in self.board.components
+                         if c.has_dims() and c.dims_source in UNSURE_SOURCES})
+        if unsure and self.r.get("comp_unsure_extra_z"):
+            self.note(f"Chiều cao chưa chắc chắn ({len(unsure)} package: {', '.join(unsure[:10])}"
+                      f"{'…' if len(unsure) > 10 else ''}) — hốc tránh đã khoét sâu thêm "
+                      f"{fmt(self.r['comp_unsure_extra_z'])} mm cho an toàn; nên đo thực tế rồi xác nhận lại.")
         for w in self.board.warnings:
             self.note(f"Dữ liệu bảng mạch: {w}")
 

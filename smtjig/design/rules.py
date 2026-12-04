@@ -30,6 +30,7 @@ COMMON_RULES: dict = {
     "use_seat_pocket": True,       # có hốc ôm bảng mạch hay không
     "comp_clearance_xy": 0.75,     # khe hở quanh thân linh kiện theo XY (0.5–1)
     "comp_clearance_z": 0.5,       # khe hở theo chiều cao linh kiện
+    "comp_unsure_extra_z": 1.0,    # cộng thêm chiều cao cho linh kiện có kích thước ước lượng/chưa chắc
     "default_comp_height": 3.0,    # chiều cao giả định khi linh kiện thiếu kích thước
     "default_comp_size": 3.0,      # dài/rộng giả định khi thiếu kích thước
     # --- vách & đáy

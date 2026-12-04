@@ -77,12 +77,20 @@ def load_board(db: Database, order_id: int) -> Optional[BoardData]:
 
 
 def set_component_dims(db: Database, order_id: int, package: str, length: float, width: float,
-                       height: float, is_tht: bool = False, part_number: str = "") -> int:
+                       height: float, is_tht: bool = False, part_number: str = "", sure: bool = True,
+                       lib_dims: Optional[tuple[float, float, float]] = None) -> int:
     """Người dùng xác nhận kích thước 1 loại package -> học vào thư viện + cập nhật mọi linh kiện cùng
-    package trên bảng mạch của đơn. Trả số linh kiện được cập nhật."""
-    from .library.components import ComponentLibrary
+    package trên bảng mạch của đơn. Trả số linh kiện được cập nhật.
+
+    sure=False ("chưa chắc"): thư viện nhớ giá trị làm gợi ý nhưng lần sau VẪN hỏi lại (tô vàng),
+    và khi thiết kế hốc tránh được khoét sâu thêm `comp_unsure_extra_z` cho an toàn.
+    lib_dims: (L, W, H) ghi vào thư viện nếu khác giá trị trên bảng mạch (VD bao lớn nhất khi nhiều
+    tên package như R_0805/C_0805 dùng chung một mục thư viện)."""
+    from .library.components import CONF_TENTATIVE, ComponentLibrary
     lib = ComponentLibrary(db)
-    lib.learn(package, length, width, height, is_tht=is_tht, part_number=part_number or None, source="manual")
+    src = "manual" if sure else "tentative"
+    lL, lW, lH = lib_dims or (length, width, height)
+    lib.learn(package, lL, lW, lH, is_tht=is_tht, part_number=part_number or None, source=src)
     board = load_board(db, order_id)
     if board is None:
         return 0
@@ -90,7 +98,7 @@ def set_component_dims(db: Database, order_id: int, package: str, length: float,
     for c in board.components:
         if c.package == package:
             c.length, c.width, c.height, c.is_tht = float(length), float(width), float(height), bool(is_tht)
-            c.dims_source, c.dims_confidence = "manual", 1.0
+            c.dims_source, c.dims_confidence = src, (1.0 if sure else CONF_TENTATIVE)
             n += 1
     save_board(db, order_id, board)
     return n

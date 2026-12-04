@@ -13,6 +13,7 @@ from typing import Optional
 
 from smtjig.models import BoardData, Component
 
+CONF_TENTATIVE = 0.4   # kích thước "tạm dùng, chưa chắc": nhớ giá trị nhưng vẫn hỏi lại
 CONF_OK = 0.5          # dưới ngưỡng này coi là chưa tin cậy -> hỏi người dùng
 
 # ---------------------------------------------------------------- bảng tra
@@ -651,6 +652,8 @@ class ComponentLibrary:
         src = source or r["source"] or "manual"
         if src == "estimated":
             conf = min(conf, 0.6)
+        elif src == "tentative":   # người dùng nhập nhưng chưa chắc -> vẫn hỏi lại lần sau
+            conf = min(conf, CONF_TENTATIVE)
         elif src == "builtin":
             conf = min(conf, 0.9)
         return {"package_key": r["package_key"], "length": r["length"], "width": r["width"],
@@ -764,7 +767,7 @@ class ComponentLibrary:
             c.length, c.width, c.height = info["length"], info["width"], info["height"]
             c.is_tht = bool(info["is_tht"]) or c.is_tht
             src = info["source"]
-            c.dims_source = "estimated" if src == "estimated" else ("manual" if src == "manual" else "library")
+            c.dims_source = src if src in ("estimated", "manual", "tentative") else "library"
             try:
                 setattr(c, "dims_confidence", info["confidence"])
             except Exception:  # noqa: BLE001

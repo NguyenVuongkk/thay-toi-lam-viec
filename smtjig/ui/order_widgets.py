@@ -193,9 +193,13 @@ class ImageViewer(QWidget):
 
 
 class BoardView(QWidget):
-    """Hình xem trước bảng mạch vẽ bằng matplotlib: viền, lỗ, linh kiện (trên xanh / dưới cam)."""
+    """Hình xem trước bảng mạch vẽ bằng matplotlib: viền, lỗ, linh kiện (trên xanh / dưới cam).
+
+    Tương tác: lăn chuột để phóng to/thu nhỏ quanh con trỏ, nhấp đúp chuột để xem toàn bộ,
+    nhấp vào linh kiện -> phát tín hiệu `component_clicked(ref)`. `set_highlight()` tô sáng linh kiện."""
 
     SIDES = [("both", "Cả hai mặt"), ("top", "Mặt trên (TOP)"), ("bottom", "Mặt dưới (BOTTOM)")]
+    component_clicked = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -221,9 +225,17 @@ class BoardView(QWidget):
         self.fig.set_facecolor("white")
         self.canvas = FigureCanvasQTAgg(self.fig)
         self.canvas.setMinimumHeight(220)
+        self.canvas.setToolTip("Lăn chuột: phóng to/thu nhỏ · Nhấp đúp: xem toàn bộ · Nhấp vào linh kiện để chọn")
         v.addWidget(self.canvas, 1)
         self.board = None
         self.flagged: set[str] = set()
+        self.highlight: set[str] = set()
+        self.focus_ref: Optional[str] = None
+        self.ax = None
+        self._full_lim = None
+        self._hl_artists: list = []
+        self.canvas.mpl_connect("scroll_event", self._on_scroll)
+        self.canvas.mpl_connect("button_press_event", self._on_click)
         self.redraw()
 
     def set_board(self, board, flagged: Optional[set[str]] = None) -> None:
@@ -231,26 +243,31 @@ class BoardView(QWidget):
         self.flagged = flagged or set()
         self.redraw()
 
+    def _visible(self, c) -> bool:
+        side = self.side.currentData()
+        return side == "both" or c.side == side
+
     def redraw(self) -> None:
         from matplotlib.patches import Circle, Polygon
         self.fig.clear()
-        ax = self.fig.add_subplot(111)
+        self._hl_artists = []
+        ax = self.ax = self.fig.add_subplot(111)
         ax.set_aspect("equal")
         b = self.board
         if b is None or not b.outline:
             ax.text(0.5, 0.5, "Chưa có dữ liệu bảng mạch\nHãy bấm “Nạp file...”", ha="center", va="center",
                     color="#9ca3af", fontsize=12, transform=ax.transAxes)
             ax.set_axis_off()
+            self._full_lim = None
             self.canvas.draw_idle()
             return
-        side = self.side.currentData()
         ax.add_patch(Polygon(b.outline, closed=True, facecolor="#ecfdf5", edgecolor="#065f46", lw=1.4))
         for h in b.holes:
             ax.add_patch(Circle((h.x, h.y), max(h.d / 2, 0.15), facecolor="white" if h.plated else "#111827",
                                 edgecolor="#374151", lw=0.6))
         few = len(b.components) <= 90
         for c in b.components:
-            if side != "both" and c.side != side:
+            if not self._visible(c):
                 continue
             col = "#2563eb" if c.side == "top" else "#ea580c"
             flag = c.ref in self.flagged
@@ -262,14 +279,125 @@ class BoardView(QWidget):
         xs = [p[0] for p in b.outline]
         ys = [p[1] for p in b.outline]
         pad = max(2.0, 0.04 * max(b.width, b.height))
-        ax.set_xlim(min(xs) - pad, max(xs) + pad)
-        ax.set_ylim(min(ys) - pad, max(ys) + pad)
+        self._full_lim = ((min(xs) - pad, max(xs) + pad), (min(ys) - pad, max(ys) + pad))
+        ax.set_xlim(*self._full_lim[0])
+        ax.set_ylim(*self._full_lim[1])
         ax.tick_params(labelsize=7)
         ax.set_xlabel("X (mm)", fontsize=8)
         ax.set_ylabel("Y (mm)", fontsize=8)
         ax.grid(True, lw=0.3, color="#e5e7eb")
         ax.set_title(f"{b.name or 'Bảng mạch'} — {b.width:.1f} × {b.height:.1f} mm (nhìn từ mặt trên)", fontsize=9)
         self.fig.tight_layout()
+        self._draw_highlight()
+
+    # ------------------------------------------------------------ tô sáng
+    def set_highlight(self, refs, focus_ref: Optional[str] = None) -> None:
+        """Tô sáng các linh kiện `refs` (viền vàng đậm); `focus_ref` được đánh dấu thêm vòng tròn."""
+        self.highlight = set(refs or [])
+        self.focus_ref = focus_ref
+        self._draw_highlight()
+
+    def _draw_highlight(self) -> None:
+        from matplotlib.patches import Circle, Polygon
+        for a in self._hl_artists:
+            try:
+                a.remove()
+            except Exception:  # noqa: BLE001
+                pass
+        self._hl_artists = []
+        b, ax = self.board, self.ax
+        if b is None or ax is None or not b.outline:
+            self.canvas.draw_idle()
+            return
+        span = max(b.width, b.height, 1.0)
+        for c in b.components:
+            if c.ref not in self.highlight or not self._visible(c):
+                continue
+            self._hl_artists.append(ax.add_patch(Polygon(
+                c.footprint_polygon(), closed=True, facecolor="#facc15", alpha=0.9,
+                edgecolor="#111827", lw=1.6, zorder=5)))
+            if c.ref == self.focus_ref:
+                r = max(1.5, 0.03 * span)
+                self._hl_artists.append(ax.add_patch(Circle((c.x, c.y), r, fill=False, edgecolor="#dc2626",
+                                                            lw=2.2, zorder=6)))
+                self._hl_artists.append(ax.text(c.x, c.y + r * 1.15, c.ref, fontsize=8, ha="center", va="bottom",
+                                                color="#dc2626", fontweight="bold", zorder=7))
+        self.canvas.draw_idle()
+
+    # ------------------------------------------------------------ chuột
+    def component_at(self, x: float, y: float):
+        """Linh kiện tại điểm (x, y): ưu tiên linh kiện nhỏ nhất chứa điểm, nếu không thì gần nhất (≤ 2 mm)."""
+        from matplotlib.path import Path as MPath
+        b = self.board
+        if b is None:
+            return None
+        inside, near, best_d = [], None, None
+        for c in b.components:
+            if not self._visible(c):
+                continue
+            poly = c.footprint_polygon()
+            if MPath(poly).contains_point((x, y)):
+                xs = [p[0] for p in poly]
+                ys = [p[1] for p in poly]
+                inside.append(((max(xs) - min(xs)) * (max(ys) - min(ys)), c))
+            else:
+                d = ((c.x - x) ** 2 + (c.y - y) ** 2) ** 0.5
+                if best_d is None or d < best_d:
+                    near, best_d = c, d
+        if inside:
+            return min(inside, key=lambda t: t[0])[1]
+        if near is not None and best_d is not None and best_d <= 2.0:
+            return near
+        return None
+
+    def _on_click(self, ev) -> None:
+        if self.ax is None or ev.inaxes is not self.ax or ev.xdata is None:
+            return
+        if ev.dblclick:
+            self.reset_zoom()
+            return
+        if ev.button != 1:
+            return
+        c = self.component_at(ev.xdata, ev.ydata)
+        if c is not None:
+            self.component_clicked.emit(c.ref)
+
+    def _on_scroll(self, ev) -> None:
+        if self.ax is None or ev.inaxes is not self.ax or ev.xdata is None or self._full_lim is None:
+            return
+        k = 1 / 1.25 if ev.button == "up" else 1.25
+        x0, x1 = self.ax.get_xlim()
+        y0, y1 = self.ax.get_ylim()
+        fw = self._full_lim[0][1] - self._full_lim[0][0]
+        if (x1 - x0) * k > fw * 1.05:
+            self.reset_zoom()
+            return
+        if (x1 - x0) * k < 1.0:
+            return
+        cx, cy = ev.xdata, ev.ydata
+        self.ax.set_xlim(cx - (cx - x0) * k, cx + (x1 - cx) * k)
+        self.ax.set_ylim(cy - (cy - y0) * k, cy + (y1 - cy) * k)
+        self.canvas.draw_idle()
+
+    def reset_zoom(self) -> None:
+        if self.ax is not None and self._full_lim is not None:
+            self.ax.set_xlim(*self._full_lim[0])
+            self.ax.set_ylim(*self._full_lim[1])
+            self.canvas.draw_idle()
+
+    def zoom_to(self, refs) -> None:
+        """Phóng tới vùng chứa các linh kiện `refs` (nếu chúng chỉ chiếm một phần nhỏ bảng mạch)."""
+        b = self.board
+        if b is None or self.ax is None or self._full_lim is None:
+            return
+        cs = [c for c in b.components if c.ref in set(refs) and self._visible(c)]
+        if not cs:
+            return
+        xs = [c.x for c in cs]
+        ys = [c.y for c in cs]
+        m = max(5.0, 0.08 * max(b.width, b.height))
+        self.ax.set_xlim(min(xs) - m, max(xs) + m)
+        self.ax.set_ylim(min(ys) - m, max(ys) + m)
         self.canvas.draw_idle()
 
 

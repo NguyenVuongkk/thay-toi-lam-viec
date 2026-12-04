@@ -25,7 +25,7 @@ from .style import set_kind
 TAB_INFO, TAB_BOARD, TAB_DESIGN, TAB_QUOTE, TAB_RELEASE, TAB_DELIVERY = range(6)
 EDITABLE_BOARD = ("quoting", "design_review")
 DIMS_SOURCE = {"library": "Thư viện", "estimated": "Ước lượng", "manual": "Nhập tay", "unknown": "Chưa rõ",
-               "builtin": "Thư viện", "learned": "Đã học", "": ""}
+               "builtin": "Thư viện", "learned": "Đã học", "tentative": "Tạm (chưa chắc)", "": ""}
 MAKE_NAMES = {"cnc": "Gia công CNC", "lathe": "Tiện", "purchase": "Mua sẵn"}
 PHOTO_EXT = (".jpg", ".jpeg", ".png", ".bmp")
 
@@ -366,32 +366,70 @@ def start_new_order(parent: QWidget, db: Database, opener: Callable[..., Any]) -
 # Xác nhận kích thước linh kiện
 # =====================================================================================
 class ComponentDimsDialog(QDialog):
-    """Nhập L/W/H/THT theo package -> set_component_dims (thư viện tự học)."""
+    """Nhập L/W/H/THT theo package -> set_component_dims (thư viện tự học).
 
-    COLS = ["Package", "SL", "Ví dụ", "Dài L (mm)", "Rộng W (mm)", "Cao H (mm)", "Cắm (THT)", "Nguồn hiện tại",
-            "Mã linh kiện (MPN)"]
+    Bên phải có hình bảng mạch: chọn dòng -> linh kiện cùng package sáng lên trên hình;
+    nhấp vào linh kiện trên hình -> dòng package tương ứng sáng lên trong bảng."""
+
+    COLS = ["Package", "SL", "Ví dụ", "Dài L (mm)", "Rộng W (mm)", "Cao H (mm)", "Cắm (THT)", "Chưa chắc",
+            "Nguồn hiện tại", "Mã linh kiện (MPN)"]
+    C_THT, C_UNSURE, C_SRC, C_MPN = 6, 7, 8, 9
 
     def __init__(self, db: Database, order_id: int, board: BoardData, only: Optional[list[str]] = None, parent=None):
         super().__init__(parent)
         self.db, self.order_id, self.board = db, order_id, board
         self.only = only
         self.updated = 0
+        self.rows: list[dict] = []
+        self._focus_ref: Optional[str] = None
         self.setWindowTitle("Xác nhận kích thước linh kiện")
-        self.resize(1050, 560)
+        self.resize(1500, 760)
         v = QVBoxLayout(self)
         v.addWidget(hint(
             "Nhập kích thước <b>thân</b> linh kiện cho từng loại package (đã điền sẵn giá trị ước lượng). "
             "L = dài theo trục X khi góc 0°, W = rộng, H = cao tính từ mặt bảng mạch. "
             "Tích <b>Cắm (THT)</b> nếu là linh kiện chân cắm xuyên lỗ.<br>"
-            "<b>Thư viện tự học:</b> kích thước bạn nhập được lưu vào Thư viện linh kiện — lần sau gặp package "
-            "này ở bất kỳ đơn nào, phần mềm tự áp dụng và không hỏi lại."))
+            "<b>Tìm linh kiện:</b> chọn một dòng → linh kiện đó sáng <span style='background:#facc15'>&nbsp;vàng"
+            "&nbsp;</span> trên hình; nhấp vào linh kiện trên hình → dòng tương ứng sáng lên. Lăn chuột để phóng to.<br>"
+            "<b>Không chắc chiều cao?</b> Tích <b>Chưa chắc</b>: phần mềm nhớ giá trị làm gợi ý nhưng lần sau "
+            "<u>vẫn hỏi lại</u>, và khi thiết kế tự khoét hốc sâu thêm cho an toàn. Chỉ bỏ tích khi đã đo "
+            "thực tế hoặc tra datasheet.<br>"
+            "<b>Lỡ học sai?</b> Mở lại hộp này (tích “Hiện tất cả package”) hoặc trang <b>Thư viện linh kiện</b>, "
+            "sửa số rồi lưu — giá trị mới ghi đè giá trị cũ cho mọi đơn sau."))
+        top = QHBoxLayout()
         self.show_all = QCheckBox("Hiện tất cả package (kể cả đã có kích thước tin cậy)")
         self.show_all.toggled.connect(self._fill)
-        v.addWidget(self.show_all)
+        top.addWidget(self.show_all)
+        top.addSpacing(16)
+        self.auto_zoom = QCheckBox("Tự phóng tới linh kiện khi chọn dòng")
+        self.auto_zoom.setChecked(True)
+        top.addWidget(self.auto_zoom)
+        top.addStretch(1)
+        v.addLayout(top)
+
+        split = QSplitter(Qt.Horizontal)
         self.table = QTableWidget()
         _set_table(self.table, self.COLS)
         self.table.setAlternatingRowColors(False)
-        v.addWidget(self.table, 1)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setStyleSheet("QTableWidget::item:selected{background:#facc15;color:#111827;}")
+        self.table.currentCellChanged.connect(lambda r, *_: self._row_selected(r))
+        split.addWidget(self.table)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        self.board_view = BoardView()
+        self.board_view.component_clicked.connect(self._component_clicked)
+        rv.addWidget(self.board_view, 1)
+        self.sel_info = QLabel("Chọn một dòng hoặc nhấp vào linh kiện trên hình.")
+        self.sel_info.setWordWrap(True)
+        self.sel_info.setStyleSheet("padding:4px;color:#374151;")
+        rv.addWidget(self.sel_info)
+        split.addWidget(right)
+        split.setSizes([860, 600])
+        v.addWidget(split, 1)
+
         bb = QDialogButtonBox()
         ok = bb.addButton("Lưu && học vào thư viện", QDialogButtonBox.AcceptRole)
         set_kind(ok, "primary")
@@ -399,10 +437,13 @@ class ComponentDimsDialog(QDialog):
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
-        need = {c.package for c in W.components_to_confirm(board)}
-        self.need = need
-        if not only and not need:
+        need_comps = W.components_to_confirm(board)
+        self.need = {c.package for c in need_comps}
+        self.board_view.set_board(board, {c.ref for c in need_comps})
+        if not only and not self.need:
+            self.show_all.blockSignals(True)
             self.show_all.setChecked(True)
+            self.show_all.blockSignals(False)
         self._fill()
 
     def _groups(self) -> dict[str, list]:
@@ -419,8 +460,9 @@ class ComponentDimsDialog(QDialog):
             keys = sorted(groups, key=lambda k: (k not in self.need, k))
         else:
             keys = sorted(k for k in groups if k in self.need)
+        self.table.blockSignals(True)
         self.table.setRowCount(len(keys))
-        self.rows: list[dict] = []
+        self.rows = []
         for i, k in enumerate(keys):
             cs = groups[k]
             c0 = next((c for c in cs if c.has_dims()), cs[0])
@@ -428,13 +470,15 @@ class ComponentDimsDialog(QDialog):
             need = k in self.need
             bg = QColor("#fef3c7") if need else QColor("white")
             for col, txt in ((0, k or "(không tên)"), (1, str(len(cs))), (2, refs),
-                             (7, DIMS_SOURCE.get(c0.dims_source, c0.dims_source) +
+                             (self.C_SRC, DIMS_SOURCE.get(c0.dims_source, c0.dims_source) +
                               (f" ({(c0.dims_confidence or 0) * 100:.0f}%)" if c0.dims_source else "")),
-                             (8, c0.part_number or "")):
+                             (self.C_MPN, c0.part_number or "")):
                 it = QTableWidgetItem(txt)
-                if col != 8:
+                if col != self.C_MPN:
                     it.setFlags(it.flags() & ~Qt.ItemIsEditable)
                 it.setBackground(bg)
+                if col == 2:
+                    it.setToolTip(", ".join(c.ref for c in cs))
                 self.table.setItem(i, col, it)
             spins = []
             for col, val, dflt in ((3, c0.length, 2.0), (4, c0.width, 2.0), (5, c0.height, 1.0)):
@@ -443,35 +487,121 @@ class ComponentDimsDialog(QDialog):
                 s.setDecimals(2)
                 s.setSingleStep(0.1)
                 s.setValue(float(val) if val else dflt)
+                s.setProperty("row", i)
+                s.installEventFilter(self)
                 self.table.setCellWidget(i, col, s)
                 spins.append(s)
-            cb = QCheckBox()
-            cb.setChecked(bool(c0.is_tht))
-            cw = QWidget()
-            hl = QHBoxLayout(cw)
-            hl.setContentsMargins(8, 0, 0, 0)
-            hl.addWidget(cb)
-            self.table.setCellWidget(i, 6, cw)
-            self.rows.append({"package": k, "spins": spins, "tht": cb, "need": need,
-                              "init": (spins[0].value(), spins[1].value(), spins[2].value(), cb.isChecked())})
+            cb = self._cell_check(i, self.C_THT, bool(c0.is_tht))
+            # mặc định "Chưa chắc" nếu giá trị đang là ước lượng / tạm
+            unsure = self._cell_check(i, self.C_UNSURE, c0.dims_source in ("estimated", "tentative", "unknown", ""),
+                                      "Tích nếu chưa đo/tra datasheet: thư viện nhớ làm gợi ý nhưng lần sau vẫn hỏi "
+                                      "lại; hốc tránh được khoét sâu thêm cho an toàn")
+            self.rows.append({"package": k, "spins": spins, "tht": cb, "unsure": unsure, "need": need,
+                              "refs": [c.ref for c in cs],
+                              "init": (spins[0].value(), spins[1].value(), spins[2].value(), cb.isChecked(),
+                                       unsure.isChecked())})
+        self.table.blockSignals(False)
         self.table.resizeColumnsToContents()
         for col in (3, 4, 5):
-            self.table.setColumnWidth(col, 110)
+            self.table.setColumnWidth(col, 100)
+        self.table.setColumnWidth(2, min(self.table.columnWidth(2), 170))
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.board_view.set_highlight(set())
+
+    def _cell_check(self, row: int, col: int, checked: bool, tip: str = "") -> QCheckBox:
+        cb = QCheckBox()
+        cb.setChecked(checked)
+        cb.setToolTip(tip)
+        cb.setProperty("row", row)
+        cb.installEventFilter(self)
+        cw = QWidget()
+        hl = QHBoxLayout(cw)
+        hl.setContentsMargins(8, 0, 0, 0)
+        hl.addWidget(cb)
+        self.table.setCellWidget(row, col, cw)
+        return cb
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802 - Qt API
+        # bấm vào ô nhập số / ô tích cũng coi như chọn dòng đó
+        if ev.type() == ev.Type.FocusIn and obj.property("row") is not None:
+            r = int(obj.property("row"))
+            if r != self.table.currentRow():
+                self.table.setCurrentCell(r, 0)
+        return super().eventFilter(obj, ev)
+
+    # ------------------------------------------------------------ liên kết bảng <-> hình
+    def _row_selected(self, row: int) -> None:
+        if not (0 <= row < len(self.rows)):
+            return
+        r = self.rows[row]
+        focus, self._focus_ref = self._focus_ref, None
+        self.board_view.set_highlight(r["refs"], focus)
+        if focus is None and self.auto_zoom.isChecked():
+            self.board_view.zoom_to(r["refs"])
+        self._show_info(r["package"], r["refs"], focus)
+
+    def _show_info(self, pkg: str, refs: list[str], focus: Optional[str]) -> None:
+        txt = f"<b>Package:</b> {pkg or '(không tên)'} — {len(refs)} linh kiện"
+        c = next((c for c in self.board.components if c.ref == focus), None) if focus else None
+        if c is not None:
+            txt += (f"<br><b>Đang chỉ:</b> {c.ref} · X={c.x:.2f} Y={c.y:.2f} · góc {c.rotation:g}° · "
+                    f"mặt {'trên' if c.side == 'top' else 'dưới'}" + (f" · {c.value}" if c.value else ""))
+        self.sel_info.setText(txt)
+
+    def _component_clicked(self, ref: str) -> None:
+        c = next((c for c in self.board.components if c.ref == ref), None)
+        if c is None:
+            return
+        idx = self.select_package(c.package, ref)
+        if idx < 0:
+            self.board_view.set_highlight([ref], ref)
+            self.sel_info.setText(f"<b>{ref}</b> (package {c.package or '?'}) không nằm trong danh sách đang "
+                                  "sửa của hộp thoại này.")
+
+    def select_package(self, package: str, focus_ref: Optional[str] = None) -> int:
+        """Chọn dòng của package; tự bật “Hiện tất cả” nếu dòng đang bị ẩn. Trả chỉ số dòng (-1 nếu không có)."""
+        idx = next((i for i, r in enumerate(self.rows) if r["package"] == package), -1)
+        if idx < 0 and not self.only and not self.show_all.isChecked():
+            self.show_all.setChecked(True)  # -> _fill
+            idx = next((i for i, r in enumerate(self.rows) if r["package"] == package), -1)
+        if idx < 0:
+            return -1
+        self._focus_ref = focus_ref
+        if self.table.currentRow() == idx:
+            self._row_selected(idx)
+        else:
+            self.table.setCurrentCell(idx, 0)
+        self._focus_ref = None
+        self.table.scrollToItem(self.table.item(idx, 0), QAbstractItemView.PositionAtCenter)
+        return idx
 
     def save(self) -> None:
+        from ..library.components import normalize_package
         try:
-            n = 0
+            todo = []
             for i, r in enumerate(self.rows):
                 L, Wd, H = (s.value() for s in r["spins"])
                 tht = r["tht"].isChecked()
-                changed = (L, Wd, H, tht) != r["init"]
+                unsure = r["unsure"].isChecked()
+                changed = (L, Wd, H, tht, unsure) != r["init"]
                 if not (r["need"] or changed or self.only):
                     continue
                 if min(L, Wd, H) <= 0:
                     raise ValueError(f"Package {r['package']}: kích thước phải > 0")
-                pn = (self.table.item(i, 8).text() if self.table.item(i, 8) else "").strip()
-                n += W.set_component_dims(self.db, self.order_id, r["package"], L, Wd, H, is_tht=tht, part_number=pn)
+                pn = (self.table.item(i, self.C_MPN).text() if self.table.item(i, self.C_MPN) else "").strip()
+                todo.append((r["package"], L, Wd, H, tht, unsure, pn))
+            # Nhiều tên (VD R_0805 / C_0805) cùng 1 mục thư viện: thư viện lưu bao LỚN NHẤT (an toàn cho hốc
+            # tránh) và "chưa chắc" nếu có một tên chưa chắc; bảng mạch đơn này vẫn dùng đúng số từng dòng.
+            env: dict[str, list] = {}
+            for pkg, L, Wd, H, tht, unsure, _ in todo:
+                k = normalize_package(pkg) or pkg
+                e = env.setdefault(k, [L, Wd, H, unsure])
+                e[0], e[1], e[2], e[3] = max(e[0], L), max(e[1], Wd), max(e[2], H), e[3] or unsure
+            n = 0
+            for pkg, L, Wd, H, tht, unsure, pn in todo:
+                e = env[normalize_package(pkg) or pkg]
+                n += W.set_component_dims(self.db, self.order_id, pkg, L, Wd, H, is_tht=tht, part_number=pn,
+                                          sure=not (unsure or e[3]), lib_dims=(e[0], e[1], e[2]))
             self.updated = n
         except Exception as e:  # noqa: BLE001
             error_box(self, "Không lưu được kích thước", e)
@@ -519,6 +649,7 @@ class OrderDialog(QDialog, TaskRunner):
         ("board_clearance", "Khe hở hốc ôm bảng mạch (mm/cạnh)", 0, 3, 0.05),
         ("comp_clearance_xy", "Khe hở quanh thân linh kiện XY (mm)", 0, 5, 0.05),
         ("comp_clearance_z", "Khe hở chiều cao linh kiện (mm)", 0, 5, 0.1),
+        ("comp_unsure_extra_z", "Cộng thêm cao cho linh kiện chưa chắc (mm)", 0, 10, 0.5),
         ("min_floor", "Đáy còn lại tối thiểu (mm)", 0, 10, 0.1),
         ("stock_allowance", "Lề phôi thô mỗi cạnh (mm)", 0, 30, 0.5),
     ]

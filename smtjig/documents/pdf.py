@@ -58,13 +58,15 @@ def register_fonts() -> tuple[str, str]:
     global _registered
     if _registered:
         return _registered
+    # Ưu tiên DejaVu đi kèm matplotlib: luôn có, đủ dấu tiếng Việt. Arial (Windows) bị mất ký tự
+    # ngoài Latin-1 (Ơ, Ư, Đ, Ế...) khi reportlab nhúng font -> chỉ dùng làm dự phòng.
     cands = list(_FONT_CANDIDATES)
     windir = os.environ.get("WINDIR")
     if windir:
-        cands.insert(0, (os.path.join(windir, "Fonts", "arial.ttf"), os.path.join(windir, "Fonts", "arialbd.ttf")))
+        cands.append((os.path.join(windir, "Fonts", "arial.ttf"), os.path.join(windir, "Fonts", "arialbd.ttf")))
     mpl = _matplotlib_dejavu()
     if mpl:
-        cands.append(mpl)
+        cands.insert(0, mpl)
     for reg, bold in cands:
         if not os.path.isfile(reg):
             continue

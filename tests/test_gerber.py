@@ -215,6 +215,26 @@ def test_collect_zip_gbk_names_and_bad_member(tmp_path):
     assert len(files) == 3 and all(p.suffix != ".zip" for p in files)
 
 
+def test_pnp_bom_cjk_headers(tmp_path):
+    """Tiêu đề cột tiếng Trung (UTF-8/GBK) và Nhật (Shift-JIS), giá trị mặt 顶层/底层, 表/裏."""
+    a = tmp_path / "a.csv"
+    a.write_text("位号,中心X(mm),中心Y(mm),层,旋转角度\nC1,10,20,顶层,90\nR1,12,20,底层,0\n", encoding="utf-8")
+    b = tmp_path / "b.csv"
+    b.write_bytes("位号,中心X,中心Y,层,角度\nC1,10.0,20.0,T,90\n".encode("gbk"))
+    c = tmp_path / "c.csv"
+    c.write_bytes("部品記号,X,Y,角度,実装面\nC1,10.0,20.0,90,表\nR1,1,2,0,裏\n".encode("shift_jis"))
+    assert [(x.ref, x.x, x.y, x.rotation, x.side) for x in parse_pnp(a)] == \
+        [("C1", 10.0, 20.0, 90.0, "top"), ("R1", 12.0, 20.0, 0.0, "bottom")]
+    assert [(x.ref, x.x, x.rotation) for x in parse_pnp(b)] == [("C1", 10.0, 90.0)]
+    assert [(x.ref, x.side) for x in parse_pnp(c)] == [("C1", "top"), ("R1", "bottom")]
+    m = tmp_path / "m.csv"
+    m.write_text('序号,位号,型号,封装,数量\n1,"C1,C2",100n,0603,2\n', encoding="utf-8")
+    assert parse_bom(m) == [{"refs": ["C1", "C2"], "value": "100n", "footprint": "0603", "part_number": "", "qty": 2}]
+    w = tmp_path / "w.csv"         # cp1252 (µ) không bị đọc nhầm thành GBK
+    w.write_bytes("Designator,Comment,Footprint,Quantity\nC1,10µF,0805,1\n".encode("cp1252"))
+    assert parse_bom(w)[0]["value"] == "10µF"
+
+
 def test_identify_by_extension_and_x2(tmp_path):
     g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
     names = {"board.GKO": "outline", "board.GTL": "top_copper", "board.GBP": "bottom_paste",

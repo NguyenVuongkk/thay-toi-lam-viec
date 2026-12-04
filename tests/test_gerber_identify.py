@@ -203,6 +203,12 @@ def make(kind: str) -> bytes | str:
         "bom_plain": lambda: "Designator,Value,Footprint,Qty,Manufacturer\nC1,100n,0603,1,Murata\n",
         "cu_crlf": lambda: _gbr(body_copper()).replace("\n", "\r\n"), "cu_bom": lambda: "\ufeff" + _gbr(body_copper()),
         "silk_utf16": lambda: _gbr(body_silk()).encode("utf-16"),
+        "pnp_cn_mm": lambda: "位号,中心X(mm),中心Y(mm),层,旋转角度\nC1,10,20,顶层,90\nR1,12,20,底层,0\n",
+        "pnp_cn_gbk": lambda: "位号,中心X,中心Y,层,角度\nC1,10.0,20.0,T,90\n".encode("gbk"),
+        "pnp_jp_sjis": lambda: "部品記号,X,Y,角度,実装面\nC1,10.0,20.0,90,表\n".encode("shift_jis"),
+        "bom_cn": lambda: '序号,位号,型号,封装,数量\n1,"C1,C2",100n,0603,2\n',
+        "bom_cp1252": lambda: "Designator,Comment,Footprint,Quantity\nC1,10µF,0805,1\n".encode("cp1252"),
+        "pnp_eu": lambda: "Designator;X;Y;Rotation;Layer\nC1;10,5;20,25;90;Top\nR1;12,0;20,0;0;Top\n",
         "exc_nom48": lambda: "T1C0.800\nT2C3.200\nT1\nX10.0Y10.0\nX12.54Y10.0\nT2\nX4.0Y4.0\nM30\n",
     }
     if k in simple:
@@ -474,6 +480,13 @@ SINGLE: list[tuple[str, str, str]] = [
     ("Luoi in kem mat duoi.gbr", "pads", "bottom_paste"), ("Mat na han tren.gbr", "pads", "top_mask"),
     ("Top Pad Master.gbr", "pads", "mechanical"), ("Internal Plane 1.gbr", "cu", "inner_copper"),
     ("Mid-Layer 1.gbr", "cu", "inner_copper"), ("Signal Layer 2.gbr", "cu", "inner_copper"),
+    # --- vòng 6: bảng tiêu đề tiếng Trung/Nhật (UTF-8, GBK, Shift-JIS), CSV kiểu châu Âu, khoan X2 đuôi lạ
+    ("data1.csv", "pnp_cn_mm", "pnp"), ("data2.csv", "pnp_cn_gbk", "pnp"), ("部品配置.csv", "pnp_jp_sjis", "pnp"),
+    ("data3.csv", "bom_cn", "bom"), ("bom.csv", "bom_cp1252", "bom"), ("pnp.csv", "pnp_eu", "pnp"),
+    ("board-PTH.txt", "x2drill:Plated,1,2,PTH,Drill", "drill_pth"),
+    ("board-NPTH.gbr", "exc_x2:NonPlated,1,2,NPTH", "drill_npth"), ("board.GTP", "empty", "top_paste"),
+    ("TOP.pho", "cu", "top_copper"), ("SMT.pho", "pads", "top_mask"), ("Drill Symbols.gbr", "drillmap", "drill_map"),
+    ("ncdrill-1-4.drl", "exc", "drill"),
 ]
 
 # ---------------------------------------------------------------- bộ file (ngữ cảnh)
@@ -573,6 +586,8 @@ BUNDLES: dict[str, list[tuple[str, str, str]]] = {
     "prefix_dated": [
         ("board_2023-03-01_TOP.gbr", "cu", "top_copper"), ("board_2023-03-01_BOT.gbr", "cu", "bottom_copper"),
         ("board_2023-03-01_OUTLINE.gbr", "outline", "outline")],
+    "top_bottom_all_pos": [("p-top-pos.csv", "pnp_kicad_csv", "pnp"), ("p-bottom-pos.csv", "pnp_jlc", "pnp"),
+                           ("p-all-pos.csv", "pnp_altium", "pnp")],
     "named_outline_beats_gko": [
         ("board-Outline.gbr", "outline", "outline"), ("board.GKO", "outline_inset:0.5", "mechanical"),
         ("board.GTL", "cu", "top_copper")],

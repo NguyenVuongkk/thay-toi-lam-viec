@@ -22,7 +22,8 @@ def _setup_company(db):
 def _pdf_text(path):
     if not shutil.which("pdftotext"):
         return None
-    return subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True).stdout
+    return subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", str(path), "-"],
+                          capture_output=True).stdout.decode("utf-8", "replace")
 
 
 def test_fmt():

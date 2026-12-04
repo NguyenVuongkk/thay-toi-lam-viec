@@ -318,6 +318,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "qc_minutes_per_set": "10",
     "designer_name": "",                # người thiết kế ghi trên khung tên bản vẽ DXF
     "drawing_tech_notes": "",           # yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)
+    "drawing_paper": "A4",              # khổ giấy in bản vẽ DXF: A4 / A3
 }
 
 

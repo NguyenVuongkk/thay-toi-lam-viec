@@ -240,3 +240,26 @@ def test_to_bulges_rounded_rect():
     g = box(0, 0, 50, 30).buffer(-3).buffer(3, quad_segs=8)
     v = to_bulges(list(g.exterior.coords))
     assert len(v) == 8 and sum(1 for _, _, b in v if abs(b) > 0.1) == 4
+
+
+def test_smt_carrier_margin_warning_and_a4(board, tmp_path):
+    import ezdxf
+    from smtjig.design.drawing import export_design_dxf
+    from smtjig.design.generator import generate_design
+    b = BoardData.from_dict(board.to_dict())
+    w, h = b.width, b.height
+    d = generate_design(b, "smt_carrier", "KTD-02", params={"jig_w": max(w, h) + 30, "jig_h": min(w, h) + 30})
+    assert any("tối thiểu" in n and "lề" in n for n in d.notes)      # lề 15 < 25 mm
+    d2 = generate_design(b, "smt_carrier", "KTD-03")                   # tự tính: lề ≥ 25
+    p = d2.parts[0]
+    assert d2.params["jig_w"] >= max(w, h) + 50 - 1e-6 and d2.params["jig_h"] >= min(w, h) + 50 - 1e-6
+    path = export_design_dxf(d2, tmp_path)[0]
+    doc = ezdxf.readfile(path)
+    fr = [e for e in doc.modelspace().query('LWPOLYLINE[layer=="khung bv"]')][0]
+    xs = [q[0] for q in fr.get_points()]
+    ys = [q[1] for q in fr.get_points()]
+    k = (max(xs) - min(xs)) / 297
+    assert abs((max(ys) - min(ys)) / 210 - k) < 1e-6          # khung đúng tỉ lệ A4 ngang
+    # chữ kích thước khi in A4 ≥ 3 mm
+    assert doc.dimstyles.get("SMTJIG").dxf.dimtxt / k >= 3.0 - 1e-6
+    assert p.thickness == 5

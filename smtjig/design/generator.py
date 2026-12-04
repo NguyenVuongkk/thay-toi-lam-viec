@@ -253,6 +253,12 @@ class _Builder:
             jh = r.get("jig_h") or math.ceil((self.bh + 2 * self.my) / step - 1e-6) * step
             r["jig_w"], r["jig_h"] = float(jw), float(jh)
             self.mx, self.my = (float(jw) - self.bw) / 2, (float(jh) - self.bh) / 2
+            mm = float(r.get("min_margin") or 0)
+            if min(self.mx, self.my) < mm - 1e-6:
+                self._early_notes = [f"CẢNH BÁO: lề từ mép PCB tới mép jig chỉ còn X {fmt(round(self.mx, 1))} / "
+                                     f"Y {fmt(round(self.my, 1))} mm (< {fmt(mm)} mm tối thiểu) — đề nghị khách "
+                                     f"tăng kích thước jig lên ≥ {fmt(math.ceil(self.bw + 2 * mm))}×"
+                                     f"{fmt(math.ceil(self.bh + 2 * mm))} mm."]
         self.pw = self.bw + 2 * self.mx
         self.ph = self.bh + 2 * self.my
         self.ox = self.sa + self.mx
@@ -260,6 +266,8 @@ class _Builder:
 
         self._validate_board()
         self._classify_holes()
+        for n in getattr(self, "_early_notes", []):
+            self.note(n)
         if self.rotation:
             self.note(f"Bảng mạch xoay {fmt(self.rotation)}° (ngược chiều kim đồng hồ) để cạnh dài nằm theo "
                       "chiều dài jig.")
@@ -795,6 +803,10 @@ class _Builder:
                 o1 = min(fout, sx0 - (x0 + lim))
                 o2 = min(fout, (x1 - lim) - sx1)
                 rects = [(sx0 - o1, cy - L / 2, sx0 + fin, cy + L / 2), (sx1 - fin, cy - L / 2, sx1 + o2, cy + L / 2)]
+            fmin = float(r.get("finger_min_out") or 0)
+            if min(o1, o2) < fmin - 1e-6:
+                self.note(f"CẢNH BÁO: hốc móc tay chỉ ra ngoài mép PCB {fmt(round(min(o1, o2), 1))} mm "
+                          f"(< {fmt(fmin)} mm) — không đủ chỗ thò tay móc PCB, cần tăng lề jig hoặc thu hẹp ray.")
             for q in rects:
                 if q[2] - q[0] < 6 or q[3] - q[1] < 6:
                     self.note("Lề jig không đủ chỗ làm hốc móc tay.")

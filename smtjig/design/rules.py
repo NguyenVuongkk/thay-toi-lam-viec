@@ -78,7 +78,8 @@ TYPE_RULES: dict[str, dict] = {
         "material": "Nhôm 6061", "thickness": 5.0,
         "jig_w": None, "jig_h": None,  # kích thước jig khách yêu cầu (X theo chiều chạy); None = tự tính
         "jig_size_step": 5.0,          # tự tính: làm tròn lên bội số này
-        "margin_x": 30.0, "margin_y": 25.0,
+        "margin_x": 25.0, "margin_y": 25.0,
+        "min_margin": 25.0,            # lề tối thiểu từ mép PCB tới mép jig mỗi phía (cảnh báo nếu nhỏ hơn)
         "board_rotation": "auto",      # auto / 0 / 90 / -90 / 180 (độ, ngược chiều kim đồng hồ)
         "outer_corner_radius": 3.0,
         "board_clearance": 0.2,        # hốc hạ bảng mạch rộng hơn PCB 0.2/cạnh
@@ -106,6 +107,7 @@ TYPE_RULES: dict[str, dict] = {
         "finger_rect_len": 48.0,
         "finger_in": 4.5,              # ăn vào trong PCB
         "finger_out": 12.5,            # ra ngoài mép PCB (tự rút ngắn để cách ray ≥ 3mm)
+        "finger_min_out": 10.0,        # tối thiểu để thò ngón tay móc PCB; nhỏ hơn → cảnh báo
         "finger_floor": 1.5,           # đáy còn lại → sâu = dày jig − finger_floor
         "finger_corner_r": 3.0,
         "handles": False,

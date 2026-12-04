@@ -255,6 +255,7 @@ def drawing_info(db: Database, o: dict, design: JigDesign) -> dict:
     g = db.get_setting
     sets = int(o.get("quantity") or 1)
     return {"company": g("company_name", ""), "designer": g("designer_name", ""),
+            "paper": (g("drawing_paper", "A4") or "A4").strip().upper(),
             "tech_notes": g("drawing_tech_notes", "").replace(" | ", "\n").replace("|", "\n"), "project": o.get("code", ""),
             "customer": o.get("customer_name") or "", "quantity": sets,
             "date": _dt.date.today().isoformat(),

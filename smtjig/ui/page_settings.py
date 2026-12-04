@@ -295,6 +295,7 @@ COMPANY_FIELDS = [("company_name", "Tên công ty"), ("company_address", "Địa
                   ("company_phone", "Điện thoại"), ("company_tax_code", "Mã số thuế"),
                   ("company_email", "Email"), ("company_bank", "Tài khoản ngân hàng"),
                   ("designer_name", "Người thiết kế (khung tên bản vẽ)"),
+                  ("drawing_paper", "Khổ giấy in bản vẽ (A4 hoặc A3)"),
                   ("drawing_tech_notes", "Yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)")]
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_]{1,8}$")
 

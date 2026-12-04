@@ -180,7 +180,9 @@ def name_plated(text: str) -> Optional[bool]:
 
 # từ có nghĩa về lớp nhưng tự nó không đủ để đoán vai trò
 _MEANING_EXTRA = {"layer", "layers", "side", "metal", "screen", "keep", "out", "solder", "component", "comp",
-                  "pad", "pads", "plated", "non", "data", "map", "drawing", "guide", "top", "bottom"}
+                  "pad", "pads", "plated", "non", "data", "map", "drawing", "guide", "top", "bottom",
+                  # tiếng Việt / Đức không dấu: mặt, phủ, xanh, hàn, lỗ, lớp, đường, sơn, lưới, nạ...
+                  "mat", "phu", "xanh", "han", "lop", "duong", "son", "luoi", "seite", "druck", "loet"}
 
 
 @lru_cache(maxsize=4096)
@@ -208,11 +210,15 @@ def classify_name(text: str, gerber: bool = True) -> NameInfo:
     ni = _classify_core(text)
     if ni.score >= 95:
         return ni
-    toks = _tokens(split_version(text)[0])
+    base = split_version(text)[0]
+    toks = _tokens(base)
     unk = [i for i, t in enumerate(toks) if not _meaningful(t)]
     if unk and 0 < unk[-1] + 1 < len(toks):
         ti = _classify_core(" ".join(toks[unk[-1] + 1:]))
-        if ti.role and (ti.score >= 50 or ti.score > ni.score) or ti.drillish and not ni.drillish \
+        # từ lạ nằm trong từ ghép CamelCase ("EdgeLight", "TopCase") -> chắc chắn là tên dự án
+        seg = next((sg for sg in re.split(r"[_\-\s.()\[\]]+", _fold(base)) if toks[unk[-1]] in _tokens(sg)), "")
+        compound = len(_tokens(seg)) >= 2 and re.search(r"[a-z][A-Z]", seg)
+        if ti.role and (ti.score >= 50 or ti.score > ni.score or compound) or ti.drillish and not ni.drillish \
                 and ni.role != "drill_map":
             return ti
     return ni
@@ -295,7 +301,7 @@ def _classify_core(text: str) -> NameInfo:
     if t & {"mk", "ss", "slk", "symbol", "mark", "place", "names", "values"} and side:
         return typed("silk")
     # 8) cơ khí / v-cut (trước đường viền)
-    if "vcut" in j or "vscore" in j or t & {"score", "scoring", "margin", "frame", "title", "dimensions"}:
+    if "vcut" in j or "vscore" in j or "padmaster" in j or t & {"score", "scoring", "margin", "frame", "title", "dimensions"}:
         return NameInfo("mechanical", 80)
     mech = t & {"mechanical", "mech", "mechanic", "mec"}
     if mech:

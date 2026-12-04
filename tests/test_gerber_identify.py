@@ -463,6 +463,17 @@ SINGLE: list[tuple[str, str, str]] = [
     ("board_TOP.gbr", "cu", "top_copper"), ("board_BOT.gbr", "cu", "bottom_copper"),
     ("BOARD-TOP-SOLDERMASK.GBR", "pads", "top_mask"), ("routing.gbr", "outline", "outline"),
     ("outline.drl", "exc_rout", "rout"), ("board.rou", "exc_rout", "rout"),
+    # --- vòng 5: tên dự án dạng từ ghép CamelCase, ngày tháng, tiếng Việt không dấu
+    ("EdgeLight_Top.gbr", "cu", "top_copper"), ("EdgeLight_Bottom.gbr", "cu", "bottom_copper"),
+    ("EdgeLight.GKO", "outline", "outline"), ("BottomPanel_top_silk.gbr", "silk", "top_silk"),
+    ("SilkPrinter-Top.gbr", "cu", "top_copper"), ("ProfileMeter_Top.gbr", "cu", "top_copper"),
+    ("PasteDispenser-B_Cu.gbr", "cu", "bottom_copper"), ("HoleSensor_TopMask.gbr", "pads", "top_mask"),
+    ("DrillPress_Top.gbr", "cu", "top_copper"), ("Top_Case_Bottom.gbr", "cu", "bottom_copper"),
+    ("board_2023-03-01_TOP.gbr", "cu", "top_copper"), ("PCB_20230301.GTL", "cu", "top_copper"),
+    ("Phu xanh mat tren.gbr", "pads", "top_mask"), ("Lop dong mat tren.gbr", "cu", "top_copper"),
+    ("Luoi in kem mat duoi.gbr", "pads", "bottom_paste"), ("Mat na han tren.gbr", "pads", "top_mask"),
+    ("Top Pad Master.gbr", "pads", "mechanical"), ("Internal Plane 1.gbr", "cu", "inner_copper"),
+    ("Mid-Layer 1.gbr", "cu", "inner_copper"), ("Signal Layer 2.gbr", "cu", "inner_copper"),
 ]
 
 # ---------------------------------------------------------------- bộ file (ngữ cảnh)
@@ -553,6 +564,15 @@ BUNDLES: dict[str, list[tuple[str, str, str]]] = {
                             ("board.GKO", "outline", "outline")],
     "copy_suffix": [("board.GTL", "cu", "top_copper"), ("board (1).GTL", "cu", "duplicate")],
     "kicad_empty_bottom_pos": [("proj-top.pos", "pnp_kicad_pos", "pnp"), ("proj-bottom.pos", "pos_empty", "pnp")],
+    "prefix_edgelight": [
+        ("EdgeLight_Top.gbr", "cu", "top_copper"), ("EdgeLight_Bottom.gbr", "cu", "bottom_copper"),
+        ("EdgeLight_Outline.gbr", "outline", "outline"), ("EdgeLight_TopSilk.gbr", "silk", "top_silk")],
+    "prefix_top_case": [
+        ("Top_Case_Top.gbr", "cu", "top_copper"), ("Top_Case_Bottom.gbr", "cu", "bottom_copper"),
+        ("Top_Case_Outline.gbr", "outline", "outline"), ("Top_Case_BottomMask.gbr", "pads", "bottom_mask")],
+    "prefix_dated": [
+        ("board_2023-03-01_TOP.gbr", "cu", "top_copper"), ("board_2023-03-01_BOT.gbr", "cu", "bottom_copper"),
+        ("board_2023-03-01_OUTLINE.gbr", "outline", "outline")],
     "named_outline_beats_gko": [
         ("board-Outline.gbr", "outline", "outline"), ("board.GKO", "outline_inset:0.5", "mechanical"),
         ("board.GTL", "cu", "top_copper")],

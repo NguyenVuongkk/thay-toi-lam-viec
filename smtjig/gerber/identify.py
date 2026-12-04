@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -177,8 +178,47 @@ def name_plated(text: str) -> Optional[bool]:
     return None
 
 
+# từ có nghĩa về lớp nhưng tự nó không đủ để đoán vai trò
+_MEANING_EXTRA = {"layer", "layers", "side", "metal", "screen", "keep", "out", "solder", "component", "comp",
+                  "pad", "pads", "plated", "non", "data", "map", "drawing", "guide", "top", "bottom"}
+
+
+@lru_cache(maxsize=4096)
+def _meaningful(tok: str) -> bool:
+    """Từ (đã tách) có mang nghĩa tên lớp không; từ lạ (tên dự án: tester, case, jig...) -> False."""
+    if not tok.isascii() or not tok.isalpha() or len(tok) < 3:
+        return True
+    if tok in _TOP_W or tok in _BOT_W or tok in _LAYER_AFTER or tok in _MEANING_EXTRA:
+        return True
+    ni = _classify_core(tok)
+    return bool(ni.role or ni.drillish)
+
+
+def project_prefix_like(text: str) -> bool:
+    """Chuỗi tiền tố có vẻ là tên dự án (có từ lạ / số / chữ phiên bản), không chỉ là từ chỉ lớp."""
+    return any(not (t.isalpha() and len(t) >= 3 and _meaningful(t)) for t in _tokens(text))
+
+
 def classify_name(text: str, gerber: bool = True) -> NameInfo:
-    """Đoán vai trò lớp Gerber từ chuỗi tên (tên file hoặc tên lớp ghi trong nội dung)."""
+    """Đoán vai trò lớp Gerber từ chuỗi tên (tên file hoặc tên lớp ghi trong nội dung).
+
+    Tên dự án thường đứng trước phần mô tả lớp và có thể chứa từ khóa lớp ("MaskTester_top_copper",
+    "TopCase_bottom_silk", "drill_jig_top_mask"): phần sau từ lạ cuối cùng được ưu tiên nếu đủ rõ.
+    """
+    ni = _classify_core(text)
+    if ni.score >= 95:
+        return ni
+    toks = _tokens(split_version(text)[0])
+    unk = [i for i, t in enumerate(toks) if not _meaningful(t)]
+    if unk and 0 < unk[-1] + 1 < len(toks):
+        ti = _classify_core(" ".join(toks[unk[-1] + 1:]))
+        if ti.role and (ti.score >= 50 or ti.score > ni.score) or ti.drillish and not ni.drillish \
+                and ni.role != "drill_map":
+            return ti
+    return ni
+
+
+def _classify_core(text: str) -> NameInfo:
     raw = text
     base, _ver = split_version(text)
     m = _KICAD.search(_fold(base).strip())
@@ -754,6 +794,41 @@ def _pair_drills(guesses: dict[Path, Guess]) -> None:
         guesses[unknown[0]].role = "drill_pth"
 
 
+def _common_project_prefix(stems: list[str]) -> str:
+    """Tiền tố tên dự án chung của phần lớn file Gerber trong bộ ("drill_jig_", "TopCase-")."""
+    if len(stems) < 2:
+        return ""
+    count: dict[str, int] = {}
+    for st in stems:
+        seen = set()
+        for m in re.finditer(r"[_\-\s.]+", st):
+            if m.end() >= len(st):
+                break
+            pre = st[:m.end()].lower()
+            if pre not in seen:
+                seen.add(pre)
+                count[pre] = count.get(pre, 0) + 1
+    need = max(2, -(-len(stems) * 3 // 5))
+    best = [pre for pre, n in count.items() if n >= need]
+    for pre in sorted(best, key=len, reverse=True):
+        if project_prefix_like(pre):
+            return pre
+    return ""
+
+
+def _strip_project(guesses: dict[Path, Guess]) -> None:
+    gp = [p for p, g in guesses.items() if g.family == "gerber"]
+    pre = _common_project_prefix([p.stem for p in gp])
+    if not pre:
+        return
+    for p in gp:
+        if p.stem.lower().startswith(pre):
+            g = guesses[p]
+            ng = _gerber_guess(p, read_head(p), stem=p.stem[len(pre):])
+            ng.version, ng.base = g.version, g.base
+            guesses[p] = ng
+
+
 def identify_layers(files: Iterable[Path | str]) -> dict[Path, str]:
     """Nhận diện vai trò từng file, có suy luận theo cả bộ file."""
     guesses: dict[Path, Guess] = {}
@@ -764,6 +839,7 @@ def identify_layers(files: Iterable[Path | str]) -> dict[Path, str]:
         except Exception:  # noqa: BLE001
             guesses[p] = Guess("unknown")
     try:
+        _strip_project(guesses)
         _numbered_copper(guesses)
         _dedupe(guesses)
         _pick_outline(guesses)

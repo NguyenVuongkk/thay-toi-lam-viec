@@ -183,6 +183,17 @@ def make(kind: str) -> bytes | str:
         "pdf": lambda: b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
         "png": lambda: b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "jpg": lambda: b"\xff\xd8\xff\xe0\x00\x10JFIF",
         "bin": lambda: bytes(range(256)) * 4, "dxf": lambda: "0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n",
+        # vòng 3: PnP/BOM dễ nhầm, file hỏng/rỗng, rác của macOS
+        "pnp_top": lambda: "Ref,Val,Package,PosX,PosY,Rot,Side\nC1,100n,C_0603,10.0,-20.0,90.0,top\n",
+        "pnp_bot": lambda: "Ref,Val,Package,PosX,PosY,Rot,Side\nC9,100n,C_0603,10.0,-20.0,90.0,bottom\n",
+        "pnp_utf8bom": lambda: "\ufeffDesignator,Mid X,Mid Y,Layer,Rotation\nC1,10.0mm,20.0mm,Top,90\n",
+        "pnp_gbk": lambda: "位号,X,Y,层,角度\nC1,10.0,20.0,T,90\n".encode("gbk"),
+        "bom_kicad": lambda: '"Reference","Value","Footprint","Qty"\n"C1,C2","100n","C_0603","2"\n',
+        "bom_utf8bom": lambda: '\ufeffComment,Designator,Footprint,LCSC\n100n,"C1,C2",0603,C14663\n',
+        "bom_layer": lambda: 'Designator,Comment,Footprint,Layer,Quantity\n"C1,C2",100n,0603,Top,2\nR1,10k,0603,Bottom,1\n',
+        "applefork": lambda: b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        " + b"\x00" * 64,
+        "zero": lambda: b"", "trunc": lambda: _gbr(body_copper())[:300],
+        "exc_nom48": lambda: "T1C0.800\nT2C3.200\nT1\nX10.0Y10.0\nX12.54Y10.0\nT2\nX4.0Y4.0\nM30\n",
     }
     if k in simple:
         return simple[k]()
@@ -190,6 +201,11 @@ def make(kind: str) -> bytes | str:
         body = body_outline() if arg.startswith("Profile") else body_pads() if arg.startswith(("Soldermask", "Paste")) \
             else body_silk() if arg.startswith(("Legend", "Drillmap", "Assembly", "Fabrication")) else body_copper()
         return _gbr(body, f"%TF.GenerationSoftware,Test,CAD,1.0*%\n%TF.FileFunction,{arg}*%\n%TF.FilePolarity,Positive*%\n")
+    if k in ("x2out", "x2silk", "x2frame", "x2pads"):   # X2 với thân chỉ định
+        body = {"x2out": body_outline, "x2silk": body_silk, "x2frame": body_frame, "x2pads": body_pads}[k]()
+        return _gbr(body, f"%TF.FileFunction,{arg}*%\n")
+    if k == "g04other":      # KiCad 5: lớp người dùng ghi X2 Other trong G04
+        return _gbr(body_silk(), f"G04 #@! TF.FileFunction,Other,{arg}*\n")
     if k == "g04x2":         # X2 kiểu cũ trong chú thích G04
         return _gbr(body_copper(), f"G04 #@! TF.GenerationSoftware,KiCad,Pcbnew,5.1.9*\nG04 #@! TF.FileFunction,{arg}*\n")
     if k == "x2drill":
@@ -386,6 +402,39 @@ SINGLE: list[tuple[str, str, str]] = [
     ("board.dxf", "dxf", "doc"), ("board.step", "text", "doc"), ("proj.kicad_pcb", "text", "doc"),
     ("random.bin", "bin", "unknown"), ("proj.rar", "bin", "unknown"), ("empty.gbr", "empty", "unknown"),
     ("PCB1.PcbDoc", "bin", "doc"),
+    # --- vòng 3: X2 ưu tiên hơn tên/đuôi
+    ("TopCase-F_Silks.gbr", "x2:Copper,L2,Bot", "bottom_copper"), ("whatever.GTL", "x2:Legend,Top", "top_silk"),
+    ("k1.gbr", "x2out:Keep-out,Top", "outline"), ("prof.gbr", "x2out:Profile,P", "outline"),
+    ("prof2.GTL", "x2out:Profile,NP", "outline"), ("proj-Dwgs_User.gbr", "g04other:User", "mechanical"),
+    ("proj-Cmts_User.gbr", "g04other:Comment", "mechanical"), ("o.gbr", "x2frame:Other,Mechanical 13", "mechanical"),
+    ("TopCase.GTO", "x2silk:AssemblyDrawing,Bot", "bottom_assembly"), ("fab.gbr", "x2silk:FabricationDrawing", "mechanical"),
+    ("comp2.gbr", "x2pads:Component,L2,Bot", "bottom_assembly"), ("Outline_v2-F_Cu.gbr", "x2:Copper,L1,Top", "top_copper"),
+    # --- khoan: Gerber đuôi .drl/.txt và Excellon đuôi .gbr
+    ("board.drl", "gdrill", "drill"), ("board-NPTH.drl", "gdrill", "drill_npth"), ("board-PTH.drl", "gdrill", "drill_pth"),
+    ("holes.txt", "gdrill", "drill"), ("PCB1.TXT", "gdrill", "drill"), ("drill.nc", "gdrill", "drill"),
+    ("board-drill.gbr", "exc", "drill"), ("NPTH.gbr", "exc", "drill_npth"), ("drill.ger", "exc", "drill"),
+    ("PCB1.GTL", "exc", "drill"), ("board.gbr", "exc_nom48", "drill"),
+    # --- tên dự án chứa từ khóa lớp
+    ("TopCase-F_Cu.gbr", "cu", "top_copper"), ("TopCase-B_Cu.gbr", "cu", "bottom_copper"),
+    ("TopCase.GBL", "cu", "bottom_copper"), ("TopCase.GBO", "silk", "bottom_silk"), ("MaskTester.GTL", "cu", "top_copper"),
+    ("MaskTester-B_Mask.gbr", "pads", "bottom_mask"), ("Outline_v2.GTL", "cu", "top_copper"),
+    ("Outline_v2.GKO", "outline", "outline"), ("drill_jig.GTL", "cu", "top_copper"), ("drill_jig.drl", "exc", "drill"),
+    ("drill_jig-NPTH.drl", "exc", "drill_npth"), ("paste_board.GBS", "pads", "bottom_mask"),
+    ("paste_board-F_Cu.gbr", "cu", "top_copper"), ("MaskTester_top_copper.gbr", "cu", "top_copper"),
+    ("TopCase_bottom_silk.gbr", "silk", "bottom_silk"), ("Outline_v2_top_paste.gbr", "pads", "top_paste"),
+    ("drill_jig_top_mask.gbr", "pads", "top_mask"), ("paste_board_bottom_copper.gbr", "cu", "bottom_copper"),
+    ("drill_jig - Top Layer.gbr", "cu", "top_copper"), ("TopCase - Bottom Solder.gbr", "pads", "bottom_mask"),
+    ("paste_board - Board Outline.gbr", "outline", "outline"), ("SilkTest.GTS", "pads", "top_mask"),
+    ("CopperTop.GBP", "pads", "bottom_paste"), ("TopCase_drill.gbr", "gdrill", "drill"),
+    # --- PnP / BOM
+    ("CPL_PCB1.csv", "pnp_jlc", "pnp"), ("BOM_PCB1.csv", "bom_jlc", "bom"), ("proj-bom.csv", "bom_kicad", "bom"),
+    ("pos.csv", "pnp_utf8bom", "pnp"), ("bom.csv", "bom_utf8bom", "bom"), ("BOM.csv", "bom_layer", "bom"),
+    ("assembly.csv", "bom_layer", "bom"), ("Pick Place for PCB1.txt", "pnp_altium", "pnp"), ("坐标.csv", "pnp_gbk", "pnp"),
+    # --- file rác / rỗng / hỏng / báo cáo
+    ("__MACOSX/._board.GTL", "applefork", "unknown"), (".DS_Store", "applefork", "unknown"),
+    ("board.GTL", "zero", "unknown"), ("board.GBL", "trunc", "bottom_copper"), ("PCB1.EXTREP", "text", "doc"),
+    ("PCB1.DRR", "text", "doc"), ("board.dri", "text", "doc"), ("board.gpi", "text", "doc"),
+    ("proj-drl.rpt", "text", "doc"), ("CADCAM READ-ME.TXT", "text", "doc"), ("Status Report.Txt", "text", "doc"),
 ]
 
 # ---------------------------------------------------------------- bộ file (ngữ cảnh)
@@ -437,6 +486,34 @@ BUNDLES: dict[str, list[tuple[str, str, str]]] = {
     "kicad_gm1_and_user": [
         ("proj-Edge_Cuts.gm1", "outline", "outline"), ("proj-Dwgs_User.gbr", "frame", "mechanical"),
         ("proj-F_Cu.gtl", "cu", "top_copper")],
+    "pnp_top_bottom": [("proj-top-pos.csv", "pnp_top", "pnp"), ("proj-bottom-pos.csv", "pnp_bot", "pnp"),
+                       ("proj-F_Cu.gbr", "cu", "top_copper")],
+    "pnp_same_twice": [("proj-all-pos.csv", "pnp_kicad_csv", "pnp"), ("proj-all-pos.txt", "pnp_kicad_csv", "duplicate")],
+    "bom_and_pnp": [("PCB1-BOM.csv", "bom_layer", "bom"), ("PCB1-PnP.csv", "pnp_jlc", "pnp")],
+    "case_dupe": [("a/board.GTL", "cu", "top_copper"), ("b/board.gtl", "cu", "duplicate")],
+    "prefix_drill_jig": [
+        ("drill_jig_Top.gbr", "cu", "top_copper"), ("drill_jig_Bottom.gbr", "cu", "bottom_copper"),
+        ("drill_jig_Outline.gbr", "outline", "outline"), ("drill_jig_Drill.drl", "exc", "drill"),
+        ("drill_jig_TopMask.gbr", "pads", "top_mask")],
+    "prefix_paste_board": [
+        ("paste_board_Top.gbr", "cu", "top_copper"), ("paste_board_Bottom.gbr", "cu", "bottom_copper"),
+        ("paste_board_TopPaste.gbr", "pads", "top_paste"), ("paste_board_Outline.gbr", "outline", "outline")],
+    "prefix_topcase": [
+        ("TopCase_Bottom.gbr", "cu", "bottom_copper"), ("TopCase_Top.gbr", "cu", "top_copper"),
+        ("TopCase_BottomSilk.gbr", "silk", "bottom_silk"), ("TopCase_Outline.gbr", "outline", "outline")],
+    "prefix_masktester": [
+        ("MaskTester_Top.gbr", "cu", "top_copper"), ("MaskTester_Bottom.gbr", "cu", "bottom_copper"),
+        ("MaskTester_Outline.gbr", "outline", "outline"), ("MaskTester.drl", "exc", "drill")],
+    "prefix_outline_v2": [
+        ("Outline_v2_Top.gbr", "cu", "top_copper"), ("Outline_v2_Bottom.gbr", "cu", "bottom_copper"),
+        ("Outline_v2_Edge.gbr", "outline", "outline"), ("Outline_v2_SilkTop.gbr", "silk", "top_silk")],
+    "side_prefix_not_project": [
+        ("Top Layer.gbr", "cu", "top_copper"), ("Top Overlay.gbr", "silk", "top_silk"),
+        ("Top Solder.gbr", "pads", "top_mask"), ("Top Paste.gbr", "pads", "top_paste")],
+    "subfolders": [
+        ("Gerber/board.GTL", "cu", "top_copper"), ("Gerber/board.GKO", "outline", "outline"),
+        ("NC Drill/board.TXT", "exc_alt_pth", "drill_pth"), ("Assembly/Pick Place for board.txt", "pnp_altium", "pnp"),
+        ("Assembly/board-BOM.csv", "bom_altium", "bom"), ("__MACOSX/Gerber/._board.GTL", "applefork", "unknown")],
     "named_outline_beats_gko": [
         ("board-Outline.gbr", "outline", "outline"), ("board.GKO", "outline_inset:0.5", "mechanical"),
         ("board.GTL", "cu", "top_copper")],

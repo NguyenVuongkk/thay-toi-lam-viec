@@ -192,6 +192,34 @@ def _drill_role(p: Path, text: str) -> str:
     return "drill"
 
 
+_AUTO_REF = re.compile(r"^(?:LKC?\d+|\?T?\d+)$")
+
+
+def is_auto_ref(ref: str) -> bool:
+    """Ký hiệu do phần mềm tự đặt khi không có file PnP (LK12 / LKC3; bản cũ: ?12 / ?T3)."""
+    return bool(_AUTO_REF.match(ref or ""))
+
+
+def _role_fallback(p: Path) -> Optional[str]:
+    """Tên file đơn giản kiểu "Top", "Bot", "Drill", "PCB-Bottom.gbr", "NPTH"...: đoán vai trò từ từ khóa."""
+    n = re.sub(r"[^a-z0-9]", " ", p.stem.lower())
+    words = set(n.split())
+    joined = n.replace(" ", "")
+    if words & {"drill", "drl", "drills", "hole", "holes", "npth", "pth", "via"} or "drill" in joined:
+        if "npth" in joined or "nonplated" in joined:
+            return "drill_npth"
+        if "pth" in joined or "plated" in joined:
+            return "drill_pth"
+        return "drill"
+    if words & {"top", "front", "comp", "component", "t"} or joined.endswith("top"):
+        return "top_copper"
+    if words & {"bot", "bottom", "back", "solder", "b"} or joined.endswith(("bot", "bottom")):
+        return "bottom_copper"
+    if words & {"outline", "border", "board", "edge", "contour", "mech", "mechanical"}:
+        return "outline"
+    return None
+
+
 def identify_layer(p: Path) -> str:
     """Vai trò của một file (xem ROLES)."""
     p = Path(p)
@@ -215,9 +243,9 @@ def identify_layer(p: Path) -> str:
         if r:
             return r
         r = EXT_ROLE.get(ext)
-        if r in GERBER_ROLES:
+        if r in GERBER_ROLES or r in DRILL_ROLES:
             return r
-        return "unknown"
+        return _role_fallback(p) or "unknown"
     if looks_like_excellon(text):
         return _drill_role(p, text)
     if ext in TABLE_EXT or ext == "":
@@ -231,6 +259,8 @@ def identify_layer(p: Path) -> str:
     r = EXT_ROLE.get(ext)
     if r in DRILL_ROLES:
         return "drill"
+    if _role_fallback(p) in DRILL_ROLES and re.search(r"^\s*[XY]-?\d", text, re.M):
+        return _drill_role(p, text)
     return "unknown"
 
 
@@ -781,7 +811,7 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
                 b = _pads_bbox(cl)
                 L, Wd = b[2] - b[0], b[3] - b[1]
                 k += 1
-                comps.append(Component(ref=f"?{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
+                comps.append(Component(ref=f"LK{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
                                        x=round((b[0] + b[2]) / 2, 4), y=round((b[1] + b[3]) / 2, 4),
                                        side=s, length=round(L, 3), width=round(Wd, 3)))
         # cụm lỗ PTH lớn -> linh kiện cắm giả
@@ -808,12 +838,12 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             dmax = max(pth[g].d for g in grp)
             L, Wd = max(xs) - min(xs) + dmax + 1.5, max(ys) - min(ys) + dmax + 1.5
             t += 1
-            comps.append(Component(ref=f"?T{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
+            comps.append(Component(ref=f"LKC{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
                                    x=round((max(xs) + min(xs)) / 2, 4), y=round((max(ys) + min(ys)) / 2, 4),
                                    side="top", length=round(L, 3), width=round(Wd, 3), is_tht=True))
         if comps:
             warns.append(f"Không có file PnP — đã tự gom {len(comps)} linh kiện từ pad/lỗ khoan "
-                         f"(ref '?n'), cần người dùng xác nhận")
+                         "(ký hiệu LK… = linh kiện dán, LKC… = linh kiện cắm, do phần mềm tự đặt), cần người dùng xác nhận")
 
     board.components = comps
 
@@ -832,7 +862,7 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
     # ---- linh kiện cắm: nhận theo lỗ PTH trong footprint, dời tâm về tâm cụm lỗ
     recentered = []
     for c in comps:
-        if c.ref.startswith("?"):
+        if is_auto_ref(c.ref):
             continue
         side_pads = [p for p in board.pads if p.side == c.side]
         if not c.is_tht:

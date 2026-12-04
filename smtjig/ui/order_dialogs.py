@@ -1127,7 +1127,7 @@ class OrderDialog(QDialog, TaskRunner):
         sub.addTab(self.d_notes, "Ghi chú && cảnh báo thiết kế")
         self.d_subtabs = sub
         right.addWidget(sub)
-        right.setSizes([600, 220])
+        right.setSizes([900, 130])   # bản vẽ to nhất; kéo vạch chia để mở rộng phần ghi chú
         h.addWidget(right, 1)
         self._shown_design: Optional[dict] = None
         return w

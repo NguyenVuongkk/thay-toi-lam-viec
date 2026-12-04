@@ -164,18 +164,25 @@ def _merge_close(items: list[dict], min_wall: float, notes: list[str] | None, wh
                     g = unary_union([a["geom"], b["geom"]])
                     if a["geom"].distance(b["geom"]) > 1e-9:
                         g = unary_union([_close(g, r), a["geom"], b["geom"]])
-                        if notes is not None and a["depth"] != b["depth"]:
-                            notes.append(
-                                f"Gộp {what} {', '.join(a['refs'][:4])} + {', '.join(b['refs'][:4])}: vách ngăn "
-                                f"< {fmt(min_wall)} mm → khoét chung, sâu {fmt(max(a['depth'], b['depth']))} mm.")
+                    mixed = a.get("_mixed") or b.get("_mixed") or (
+                        a["geom"].distance(b["geom"]) > 1e-9 and a["depth"] != b["depth"])
                     items[i] = {"geom": g, "depth": max(a["depth"], b["depth"]),
-                                "refs": a["refs"] + b["refs"]}
+                                "refs": a["refs"] + b["refs"], "_mixed": mixed}
                     del items[j]
                     changed = True
                     break
             if changed:
                 break
+    groups = [it for it in items if it.pop("_mixed", False)]
+    if notes is not None and groups:
+        desc = "; ".join(f"{_short_refs(it['refs'], 4)} sâu {fmt(it['depth'])}" for it in groups[:5])
+        notes.append(f"Gộp {len(groups)} cụm {what} có vách ngăn < {fmt(min_wall)} mm thành hốc chung (lấy độ sâu "
+                     f"lớn nhất): {desc}" + (f"; … và {len(groups) - 5} cụm khác." if len(groups) > 5 else "."))
     return items
+
+
+def _short_refs(refs: list[str], n: int = 6) -> str:
+    return ", ".join(refs[:n]) + (f"… (+{len(refs) - n})" if len(refs) > n else "")
 
 
 # ================================================================ bộ dựng
@@ -387,12 +394,14 @@ class _Builder:
         if keepout is not None and not keepout.is_empty:
             allowed = allowed.difference(keepout)
         feats: list[Feature] = []
+        edge_refs: list[str] = []
+        thru_refs: list[str] = []
         for it in sorted(items, key=lambda d: d["depth"]):
             g = it["geom"]
             refs = ", ".join(it["refs"][:6]) + ("…" if len(it["refs"]) > 6 else "")
             if not allowed.buffer(1e-6).contains(g):
                 g = g.intersection(allowed)
-                self.note(f"Hốc {refs} sát mép jig/vùng cấm → bị cắt bớt, cần kiểm tra lại.")
+                edge_refs += it["refs"]
             depth = it["depth"]
             kind = "pocket"
             if depth > thickness - r["min_floor"] + 1e-9:
@@ -407,14 +416,19 @@ class _Builder:
                                   f"đáy còn < {fmt(r['min_floor'])} mm) → khoét thủng; linh kiện sẽ hở ra sóng "
                                   "hàn, cần nắp che (cap) titan/Durostone hoặc tăng chiều dày pallet.")
                     else:
-                        self.note(f"Hốc {refs} cần sâu {fmt(it['depth'])} mm > dày {fmt(thickness)} − đáy tối "
-                                  f"thiểu {fmt(r['min_floor'])} → khoét thủng.")
+                        thru_refs += it["refs"]
                     depth = thickness
             for p in _polys(g):
                 for q in _no_holes(p):
                     feats.append(Feature(kind=kind, side="top", polygon=_coords(q),
                                          depth=round(depth, 2),
                                          note=("Tránh " if kind == "pocket" else "Khoét thủng tránh ") + refs))
+        if thru_refs:
+            self.note(f"{len(thru_refs)} linh kiện cần hốc sâu hơn (dày {fmt(thickness)} − đáy tối thiểu "
+                      f"{fmt(r['min_floor'])}) → khoét thủng: {_short_refs(thru_refs, 12)}.")
+        if edge_refs:
+            self.note(f"{len(edge_refs)} hốc sát mép jig/vùng cấm → bị cắt bớt, cần kiểm tra lại: "
+                      f"{_short_refs(edge_refs, 12)}.")
         return feats
 
     def finger_notch_features(self, depth: float, avoid=None) -> list[Feature]:

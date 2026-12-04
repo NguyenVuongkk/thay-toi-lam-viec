@@ -179,8 +179,8 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
                 ax.text(bx + bw / 2, by + bh / 2, f"VÙNG KẸP RAY {fmt(rk)} — KHÔNG KHOÉT", fontsize=6.5,
                         ha="center", va="center", color="#55606b", zorder=3,
                         bbox=dict(fc="#f4f1ea", ec="none", pad=0.5))
-    side = "top" if "Tấm ép" in part.name else "bottom"
-    _draw_board(ax, board, _part_board_offset(design, part), side if detail else None, labels=detail)
+    # chỉ thể hiện linh kiện MẶT SAU (bottom) của bảng mạch — mặt jig tiếp xúc
+    _draw_board(ax, board, _part_board_offset(design, part), "bottom", labels=detail)
     for f in feats:
         if f.kind == "hole":
             through = f.depth >= T - 1e-6
@@ -338,6 +338,56 @@ def _wrap_notes(notes: list[str], width: int) -> list[tuple[str, bool]]:
     return out
 
 
+def _notes_box(fig, rect, notes: list[str]) -> None:
+    """Khung ghi chú nhỏ: CẢNH BÁO trước, cắt bớt; ghi chú đầy đủ ở trang cuối PDF."""
+    axn = fig.add_axes(rect)
+    axn.set_xticks([])
+    axn.set_yticks([])
+    for sp in axn.spines.values():
+        sp.set_color("#8a96a3")
+        sp.set_linewidth(0.8)
+    axn.set_xlim(0, 1)
+    axn.set_ylim(0, 1)
+    warns = [n for n in notes if n.startswith(("CẢNH BÁO", "LỖI"))]
+    n_warn = len(warns)
+    axn.text(0.03, 0.97, f"GHI CHÚ / CẢNH BÁO ({len(notes)} mục, {n_warn} cảnh báo)", fontsize=8.5,
+             weight="bold", color=WARN_C if n_warn else INK, va="top")
+    order = warns + [n for n in notes if n not in warns]
+    lines = []
+    for n in order:
+        warn = n.startswith(("CẢNH BÁO", "LỖI"))
+        lines += [(ln, warn) for ln in textwrap.wrap("• " + n, 62, subsequent_indent="  ")]
+    lh = 0.062
+    max_lines = int(0.80 / lh)
+    yy = 0.87
+    for ln, warn in lines[:max_lines]:
+        axn.text(0.03, yy, ln, fontsize=6.6, color=WARN_C if warn else INK, va="top", clip_on=True)
+        yy -= lh
+    if len(lines) > max_lines:
+        axn.text(0.03, 0.03, "… xem đầy đủ ở trang GHI CHÚ cuối bản vẽ", fontsize=6.6, color="#55606b",
+                 va="bottom", style="italic")
+
+
+def _notes_page(design: JigDesign, company: str, page: str):
+    """Trang cuối: toàn bộ ghi chú / cảnh báo kỹ thuật (2 cột)."""
+    fig = plt.figure(figsize=A3)
+    _frame(fig)
+    fig.text(0.03, 0.955, f"GHI CHÚ / CẢNH BÁO KỸ THUẬT — {design.order_code}", fontsize=15, weight="bold",
+             color=INK, va="top")
+    lines = _wrap_notes(design.notes, 95)
+    per_col = 62
+    for col in range(2):
+        chunk = lines[col * per_col:(col + 1) * per_col]
+        for i, (ln, warn) in enumerate(chunk):
+            fig.text(0.03 + col * 0.48, 0.91 - i * 0.0135, ln, fontsize=7.6, color=WARN_C if warn else INK,
+                     va="top")
+    if len(lines) > 2 * per_col:
+        fig.text(0.03, 0.035, f"… còn {len(lines) - 2 * per_col} dòng (xem tab Ghi chú trong phần mềm)",
+                 fontsize=8, color="#55606b")
+    fig.text(0.97, 0.03, f"{company} · {page}", fontsize=8, color="#55606b", ha="right")
+    return fig
+
+
 def _cut(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
@@ -366,15 +416,15 @@ def _overview_page(design: JigDesign, board, company, n_pages):
 
     cnc = [p for p in design.parts if p.make == "cnc"]
     n = max(1, len(cnc))
-    w = 0.62 / n
+    w = 0.95 / n
     for i, p in enumerate(cnc):
-        ax = fig.add_axes([0.03 + i * w, 0.44, w - 0.01, 0.4])
+        ax = fig.add_axes([0.03 + i * w, 0.35, w - 0.01, 0.51])   # hình lớn nhất có thể
         _draw_part(ax, p, design, board, detail=False)
         ax.set_title(f"{p.part_no} — {p.name}\n{p.material} dày {fmt(p.thickness)} · "
                      f"phôi {fmt(p.stock_x)}×{fmt(p.stock_y)}", fontsize=9, color=INK)
 
     # BOM
-    ax = fig.add_axes([0.03, 0.05, 0.62, 0.36])
+    ax = fig.add_axes([0.03, 0.04, 0.47, 0.28])
     ax.axis("off")
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
@@ -383,16 +433,16 @@ def _overview_page(design: JigDesign, board, company, n_pages):
         kind = {"cnc": "Gia công CNC", "lathe": "Tiện", "purchase": "Mua"}.get(p.make, p.make)
         spec = f"{p.material} {fmt(p.stock_x)}×{fmt(p.stock_y)}×{fmt(p.thickness)}" if p.make == "cnc" \
             else p.notes.split(":", 1)[-1].strip()
-        rows.append((p.part_no, p.name, _cut(spec, 62), fmt(p.qty), fmt(p.qty * qty), kind))
+        rows.append((p.part_no, _cut(p.name, 22), _cut(spec, 44), fmt(p.qty), fmt(p.qty * qty), kind))
     for it in design.purchased:
         cat = "Phôi" if it.category == "raw_plate" else "Mua"
-        rows.append((it.code, it.name, _cut(it.spec, 62), fmt(it.qty), fmt(round(it.qty * qty, 1)),
+        rows.append((it.code, _cut(it.name, 22), _cut(it.spec, 44), fmt(it.qty), fmt(round(it.qty * qty, 1)),
                      f"{cat} ({it.unit})"))
-    cols = [("Mã", 0.0), ("Tên", 0.15), ("Quy cách / vật liệu", 0.34), ("SL/bộ", 0.775), ("Tổng", 0.83),
-            ("Loại", 0.885)]
+    cols = [("Mã", 0.0), ("Tên", 0.17), ("Quy cách / vật liệu", 0.37), ("SL/bộ", 0.76), ("Tổng", 0.82),
+            ("Loại", 0.88)]
     ax.text(0, 1.0, "BẢNG VẬT TƯ (BOM)", fontsize=11, weight="bold", color=INK, va="bottom")
-    max_rows = 26
-    rh = min(0.034, 0.93 / (min(len(rows), max_rows) + 1))
+    max_rows = 14
+    rh = min(0.06, 0.93 / (min(len(rows), max_rows) + 1))
     y = 0.97
     ax.add_patch(Rectangle((0, y - rh), 1, rh, fc="#1f2a36", ec="none"))
     for name, x in cols:
@@ -410,23 +460,10 @@ def _overview_page(design: JigDesign, board, company, n_pages):
                 color="#55606b", va="top")
     ax.plot([0, 1], [y, y], color=INK, lw=0.6)
 
-    # ghi chú
-    axn = fig.add_axes([0.67, 0.36, 0.31, 0.56])
-    axn.axis("off")
-    axn.set_xlim(0, 1)
-    axn.set_ylim(0, 1)
-    axn.text(0, 1, "GHI CHÚ / CẢNH BÁO KỸ THUẬT", fontsize=11, weight="bold", color=INK, va="top")
-    lines = _wrap_notes(design.notes, 78)
-    lh = 0.026
-    max_lines = int(0.94 / lh)
-    yy = 0.95
-    for ln, warn in lines[:max_lines]:
-        axn.text(0, yy, ln, fontsize=7.4, color=WARN_C if warn else INK, va="top")
-        yy -= lh
-    if len(lines) > max_lines:
-        axn.text(0, yy, f"… ({len(lines) - max_lines} dòng nữa)", fontsize=7, color="#55606b", va="top")
+    # ghi chú: khung nhỏ (ưu tiên CẢNH BÁO); bản đầy đủ ở trang cuối
+    _notes_box(fig, [0.52, 0.04, 0.22, 0.28], design.notes)
 
-    _title_block(fig, [0.67, 0.04, 0.31, 0.28], [
+    _title_block(fig, [0.76, 0.04, 0.22, 0.28], [
         ("Mã đơn", design.order_code),
         ("Loại jig", jt),
         ("Bảng mạch", design.board_name or "—"),
@@ -447,7 +484,7 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
              f"{fmt(round(_bounds(part.outline)[3] - _bounds(part.outline)[1], 2))} mm · Phôi "
              f"{fmt(part.stock_x)} × {fmt(part.stock_y)} mm · Hình chiếu bằng nhìn từ mặt TOP (Z0 = mặt trên phôi)",
              fontsize=9.5, color="#55606b", va="top")
-    ax = fig.add_axes([0.03, 0.27, 0.63, 0.63])
+    ax = fig.add_axes([0.03, 0.25, 0.68, 0.66])
     _draw_part(ax, part, design, board, detail=True)
     x0, y0, x1, y1 = _bounds(part.outline)
     sx, sy = part.stock_x, part.stock_y
@@ -472,14 +509,14 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
         y_cut = (by0 + by1) / 2
     else:
         y_cut = (y0 + y1) / 2
-    axs = fig.add_axes([0.03, 0.06, 0.63, 0.17])
+    axs = fig.add_axes([0.03, 0.05, 0.68, 0.16])
     _section(axs, part, y_cut)
     ax.apply_aspect()
     pos = ax.get_position()
-    axs.set_position([pos.x0, 0.06, pos.width, 0.17])   # cùng tỉ lệ X với hình chiếu bằng
+    axs.set_position([pos.x0, 0.05, pos.width, 0.16])   # cùng tỉ lệ X với hình chiếu bằng
 
     # chú thích
-    axl = fig.add_axes([0.68, 0.40, 0.30, 0.52])
+    axl = fig.add_axes([0.73, 0.40, 0.25, 0.52])
     axl.axis("off")
     axl.set_xlim(0, 1)
     axl.set_ylim(0, 1)
@@ -515,11 +552,11 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
     if part.notes:
         side_notes.append(part.notes)
     for s in side_notes:
-        for ln in textwrap.wrap("• " + s, 70, subsequent_indent="  "):
+        for ln in textwrap.wrap("• " + s, 58, subsequent_indent="  "):
             axl.text(0, y, ln, fontsize=7.5, color=INK, va="top")
             y -= 0.035
     qty = int(design.params.get("quantity", 1))
-    _title_block(fig, [0.68, 0.04, 0.30, 0.33], [
+    _title_block(fig, [0.73, 0.04, 0.25, 0.33], [
         ("Mã đơn", design.order_code),
         ("Mã chi tiết", part.part_no),
         ("Tên chi tiết", part.name),
@@ -533,7 +570,8 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
 
 def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, out_png: Path | None = None,
                    db=None) -> None:
-    """Bản vẽ sơ bộ A3 ngang: trang 1 tổng quan + BOM + ghi chú, mỗi chi tiết CNC 1 trang.
+    """Bản vẽ sơ bộ A3 ngang: trang 1 tổng quan + BOM + khung ghi chú nhỏ, mỗi chi tiết CNC 1 trang,
+    trang cuối ghi chú đầy đủ.
 
     out_png (nếu có) = ảnh trang đầu để xem nhanh trên giao diện.
     db (tùy chọn) để lấy tên công ty (settings 'company_name').
@@ -543,7 +581,7 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     company = _company(db)
     cnc = [p for p in design.parts if p.make == "cnc"]
-    n_pages = 1 + len(cnc)
+    n_pages = 2 + len(cnc)
     with PdfPages(str(out_pdf)) as pdf:
         fig = _overview_page(design, board, company, n_pages)
         pdf.savefig(fig)
@@ -556,6 +594,9 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
             fig = _part_page(design, p, board, company, f"Trang {i}/{n_pages}")
             pdf.savefig(fig)
             plt.close(fig)
+        fig = _notes_page(design, company, f"Trang {n_pages}/{n_pages}")
+        pdf.savefig(fig)
+        plt.close(fig)
         info = pdf.infodict()
         info["Title"] = f"Bản vẽ sơ bộ {design.order_code}"
         info["Creator"] = "SMT Jig Manager"

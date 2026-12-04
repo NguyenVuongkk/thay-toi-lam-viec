@@ -36,6 +36,7 @@ HOLE_C = "#111111"
 PIN_C = "#c2410c"
 SLOT_C = "#e08e0b"
 CHAMF_C = "#8e44ad"
+ENGR_C = "#0b5394"     # chữ khắc
 WARN_C = "#b3261e"
 
 _FONT_READY = False
@@ -167,6 +168,10 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
                                ls=(0, (3, 2)), zorder=5))
         elif f.kind == "counterbore":
             ax.add_patch(Circle((f.x, f.y), f.d / 2, fc=_depth_color(f.depth, T), ec=INK, lw=0.6, zorder=5))
+        elif f.kind == "engrave" and f.text:
+            from .engrave import text_rings
+            for ring in text_rings(f.text, f.x, f.y, f.width):
+                ax.add_patch(MPoly(ring, closed=True, fill=False, ec=ENGR_C, lw=0.5, zorder=6))
     rk = design.params.get("rail_keepout") or 0
     if rk and design.jig_type in ("wave_pallet", "reflow_carrier") and part is design.parts[0]:
         x0, y0, x1, y1 = _bounds(part.outline)
@@ -221,10 +226,12 @@ def _depth_legend(part: JigPart) -> list[tuple]:
             key = ("counterbore", f.d, f.depth, "")
         elif f.kind == "slot":
             key = ("slot", f.width, f.depth, "")
+        elif f.kind == "engrave":
+            key = ("engrave", f.width, f.depth, "")
         else:
             key = (f.kind, f.depth, None, "")
         rows[key] = rows.get(key, 0) + 1
-    order = {"pocket": 0, "through_cut": 1, "slot": 2, "chamfer": 3, "counterbore": 4, "hole": 5}
+    order = {"pocket": 0, "through_cut": 1, "slot": 2, "chamfer": 3, "counterbore": 4, "hole": 5, "engrave": 6}
     return sorted(((k, n) for k, n in rows.items()), key=lambda kn: (order.get(kn[0][0], 9), kn[0][1] or 0))
 
 
@@ -240,6 +247,8 @@ def _legend_text(key, n, T):
         return f"Vát mép mặt dưới {fmt(key[1])}×45°", n
     if kind == "counterbore":
         return f"Khoét bậc Ø{fmt(key[1])} sâu {fmt(key[2])}", n
+    if kind == "engrave":
+        return f"Khắc chữ cao {fmt(key[1])} sâu {fmt(key[2])}", n
     d, thru, tol = key[1], key[2], key[3]
     return f"Lỗ Ø{fmt(d)} {tol + ' ' if tol else ''}{'thủng' if thru else 'tịt'}", n
 
@@ -256,6 +265,8 @@ def _legend_patch(key, T):
         return dict(fc="white", ec=CHAMF_C, hatch=None, ls="--")
     if kind == "counterbore":
         return dict(fc=_depth_color(key[2], T), ec=INK, hatch=None)
+    if kind == "engrave":
+        return dict(fc="white", ec=ENGR_C, hatch=None)
     return dict(fc="white", ec=PIN_C if key[3] else HOLE_C, hatch=None)
 
 
@@ -670,7 +681,8 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
 
 
 # ================================================================ DXF
-_LAYER_COLORS = {"OUTLINE": 7, "THROUGH": 1, "HOLE": 3, "CBORE": 4, "CHAMFER": 6, "SLOT": 30, "TEXT": 2}
+_LAYER_COLORS = {"OUTLINE": 7, "THROUGH": 1, "HOLE": 3, "CBORE": 4, "CHAMFER": 6, "SLOT": 30, "TEXT": 2,
+                 "ENGRAVE": 5}
 
 
 def _layer(doc, name: str, color: int | None = None) -> str:
@@ -745,6 +757,12 @@ def export_part_dxf(part: JigPart, path: Path) -> Path:
             pl.dxf.const_width = 0
             x, y = pts[0]
             text(f"RÃNH RỘNG {fmt(f.width)} SÂU {f.depth:.2f}", x, y + 1.5, ln, 1.5)
+        elif f.kind == "engrave" and f.text:
+            from .engrave import text_rings
+            ln = _layer(doc, "ENGRAVE")
+            for ring in text_rings(f.text, f.x, f.y, f.width):
+                msp.add_lwpolyline(ring, close=True, dxfattribs={"layer": ln})
+            text(f"KHẮC CAO {fmt(f.width)} SÂU {f.depth:.2f}", f.x, f.y - 2.0, ln, 1.2)
     x0, y0, x1, y1 = _bounds(part.outline)
     text(f"{part.part_no} - {part.name}", x0, y1 + 8, h=3.5)
     text(f"{part.material} DÀY {fmt(part.thickness)} - PHÔI {fmt(part.stock_x)}x{fmt(part.stock_y)} - "

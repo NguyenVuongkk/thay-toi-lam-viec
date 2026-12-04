@@ -15,5 +15,13 @@
 - Build EXE: GitHub Actions `Build Windows EXE` (chạy tay qua `gh workflow run build-windows.yml --ref main`), có bước `--selftest` mở thử exe.
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
+## Quy tắc xưởng (người dùng yêu cầu — luôn giữ)
+- Chữ khắc trên jig cao tối thiểu **4.5 mm** (`ENGRAVE_MIN_HEIGHT` trong `design/engrave.py`).
+- Jig SMT (pallet hàn sóng, carrier reflow, đỡ in kem) không yêu cầu tấm thép đè → **chỉ có tấm chính**, không chốt/kẹp/nam châm/vít/keo (`steel_cover`).
+- Bản vẽ: chỉ thể hiện linh kiện mặt sau (bottom); hình to nhất có thể, ít khoảng trống; ghi chú để khung nhỏ.
+- Chiều cao linh kiện "chưa chắc" → vẫn hỏi lại lần sau + khoét hốc sâu thêm (`comp_unsure_extra_z`).
+- Báo giá: lãi % ↔ đơn giá liên kết 2 chiều; phí giao hàng theo km + gấp/không gấp.
+- Màu/tên layer: người dùng có tiêu chuẩn riêng — CHƯA nhận được, hỏi lại trước khi sửa layer.
+
 ## Hạn chế đã biết
 Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.

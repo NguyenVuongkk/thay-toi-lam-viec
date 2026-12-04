@@ -544,9 +544,68 @@ class _Builder:
         self.part_offsets[part.part_no] = [round(self.ox - self.bx0, 4), round(self.oy - self.by0, 4)]
         return part, ol
 
+    def add_engraving(self, part: JigPart, ol: SPoly) -> None:
+        """Khắc mã chi tiết ở vùng trống mặt trên (ưu tiên góc dưới-trái), chữ cao ≥ 4.5 mm."""
+        from shapely.prepared import prep
+        from .engrave import ENGRAVE_MIN_HEIGHT, text_size
+        r = self.r
+        if not r.get("engrave", True):
+            return
+        h = max(float(r.get("engrave_height") or 0), ENGRAVE_MIN_HEIGHT)
+        txt = part.part_no
+        tw, th = text_size(txt, h)
+        if tw <= 0:
+            return
+        occ = []
+        for f in part.features:
+            if f.side != "top":
+                continue
+            if f.kind in ("hole", "counterbore"):
+                occ.append(_circle(f.x, f.y, f.d))
+            elif f.kind == "slot" and len(f.polygon) >= 2:
+                occ.append(LineString(f.polygon).buffer(f.width / 2))
+            elif len(f.polygon) >= 3:
+                occ.append(SPoly(f.polygon))
+        allowed = ol.buffer(-max(2.0, float(r.get("min_edge_wall") or 0)))
+        if occ:
+            allowed = allowed.difference(unary_union(occ).buffer(1.0))
+        k = float(r.get("rail_keepout") or 0)
+        if k > 0 and self.jig_type in ("wave_pallet", "reflow_carrier") and part is self.parts[0]:
+            x0, y0, x1, y1 = ol.bounds   # vùng kẹp ray băng tải: không khắc
+            band = ([box(x0, y0, x1, y0 + k), box(x0, y1 - k, x1, y1)] if r.get("conveyor_dir", "x") == "x"
+                    else [box(x0, y0, x0 + k, y1), box(x1 - k, y0, x1, y1)])
+            allowed = allowed.difference(unary_union(band).buffer(1.0))
+        if allowed.is_empty:
+            allowed = None
+        pa = prep(allowed) if allowed is not None else None
+        x0, y0, x1, y1 = ol.bounds
+        best = None
+        if pa is not None:
+            step = 1.0
+            y = y0
+            while y + th <= y1 and best is None:
+                x = x0
+                while x + tw <= x1:
+                    if pa.contains(box(x - 0.5, y - 0.5, x + tw + 0.5, y + th + 0.5)):
+                        best = (x, y)
+                        break
+                    x += step
+                y += step
+        if best is None:
+            self.note(f"CẢNH BÁO: {part.part_no} không đủ chỗ trống để khắc mã chi tiết cao {fmt(h)} mm "
+                      f"(tối thiểu {fmt(ENGRAVE_MIN_HEIGHT)} mm) — chọn vị trí khắc khi duyệt.")
+            return
+        x, y = round(best[0], 2), round(best[1], 2)
+        depth = float(r.get("engrave_depth") or 0.3)
+        part.features.append(Feature(kind="engrave", side="top", x=x, y=y, width=h, depth=depth, text=txt,
+                                     polygon=[(x, y), (x + tw, y), (x + tw, y + th), (x, y + th)],
+                                     note=f"Khắc chữ \"{txt}\" cao {fmt(h)} mm, sâu {fmt(depth)} mm"))
+
     def finalize_part(self, part: JigPart, ol: SPoly) -> None:
         """Sắp xếp nguyên công, kiểm tra feature nằm trong biên, thêm profile."""
-        order = {"pocket": 0, "through_cut": 1, "hole": 2, "counterbore": 3, "slot": 4, "chamfer": 5}
+        self.add_engraving(part, ol)
+        order = {"pocket": 0, "through_cut": 1, "hole": 2, "counterbore": 3, "slot": 4, "chamfer": 5,
+                 "engrave": 6}
         part.features.sort(key=lambda f: (order.get(f.kind, 9), f.side != "top", f.depth))
         part.features.append(self.profile(ol, part.thickness))
         tol = ol.buffer(0.01)

@@ -152,6 +152,8 @@ class Feature:
       - "counterbore": khoét bậc cho đầu vít: d = đường kính bậc, depth = sâu bậc
       - "chamfer": vát mép cạnh dưới cửa sổ hàn (polygon, depth = chiều sâu vát)
       - "slot": rãnh chạy dao router: polyline (polygon không khép kín), width, depth
+      - "engrave": khắc chữ `text`, góc dưới-trái (x,y), width = chiều cao chữ, depth = sâu khắc,
+                   polygon = khung bao chữ
     side: mặt gia công "top" hoặc "bottom" (bottom => phải lật phôi, gá lần 2)
     """
     kind: str
@@ -164,6 +166,7 @@ class Feature:
     width: float = 0.0
     note: str = ""
     tolerance: str = ""   # ví dụ "H7" cho lỗ chốt định vị
+    text: str = ""        # chuỗi khắc (kind="engrave")
 
 
 @dataclass

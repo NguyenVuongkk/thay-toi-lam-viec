@@ -796,6 +796,31 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
                  lambda pb, p: chamfer(pb, geom, f.depth, tool, p, o, W, label=lab)))
         return segs
 
+    if f.kind == "engrave":
+        if not f.text or f.width <= 0:
+            return segs
+        from ..design.engrave import text_rings
+        tool = ctx.first_tool("chamfer") or ctx.first_tool("spot")
+        if tool is None:
+            ems = [x for x in ctx.tools if x.kind == "endmill"]
+            tool = min(ems, key=lambda x: x.diameter) if ems else None
+        if tool is None:
+            W.append(f"{name}: không có dao khắc (vát/định tâm) - bỏ qua khắc chữ.")
+            return segs
+        rings = text_rings(f.text, f.x, f.y, f.width)
+        z = -abs(f.depth or 0.3)
+        lab = f"{name} KHAC CAO {f.width:g} SAU {abs(z):g} DAO T{tool.t_no}"
+
+        def build(pb, p):
+            for ring in rings:
+                pb.rapid_xy(*ring[0])
+                pb.plunge_to(z, p.plunge)
+                for q in ring[1:] + ring[:1]:
+                    pb.feed(q[0], q[1], f=p.feed)
+                pb.retract()
+        add(_seg(ctx, tool, lab, GROUP_CHAMFER, build))
+        return segs
+
     if f.kind == "slot":
         if len(f.polygon) < 2 or f.width <= 0 or f.depth <= 0:
             W.append(f"{name}: rãnh thiếu polyline/bề rộng/chiều sâu - bỏ qua.")

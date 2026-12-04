@@ -81,7 +81,8 @@ def test_generate_each_type(board, jig_type):
         assert x0 >= 0 and y0 >= 0 and x1 <= p.stock_x + 1e-6 and y1 <= p.stock_y + 1e-6
         tol = ol.buffer(0.05)
         for f in p.features:
-            assert f.kind in ("pocket", "through_cut", "profile", "hole", "counterbore", "chamfer", "slot")
+            assert f.kind in ("pocket", "through_cut", "profile", "hole", "counterbore", "chamfer", "slot",
+                              "engrave")
             assert tol.contains(feat_geom(f)), f"{p.part_no} {f.kind} {f.note} vượt biên"
             if f.kind in ("pocket", "counterbore", "slot", "chamfer"):
                 assert 0 < f.depth < p.thickness, f"{f.kind} {f.note} sâu {f.depth}"
@@ -194,3 +195,13 @@ def test_smt_plate_only_without_steel_cover(board, jig_type):
     assert len(d.parts) == 1 and d.parts[0].make == "cnc"
     assert {it.category for it in d.purchased} == {"raw_plate"}
     assert not [f for f in d.parts[0].features if f.tolerance == "H7"]
+
+
+def test_engrave_min_height(board):
+    """Chữ khắc mã chi tiết: cao ≥ 4.5 mm kể cả khi tham số nhập nhỏ hơn; có G-code khắc."""
+    from smtjig.design.engrave import ENGRAVE_MIN_HEIGHT
+    from smtjig.design.generator import generate_design
+    d = generate_design(board, "reflow_carrier", "DH-E", params={"engrave_height": 2.0})
+    eng = [f for p in d.parts for f in p.features if f.kind == "engrave"]
+    assert eng and all(f.width >= ENGRAVE_MIN_HEIGHT for f in eng)
+    assert eng[0].text == d.parts[0].part_no

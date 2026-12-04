@@ -300,7 +300,15 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "qc_buffer_days": "1",              # ngày dự phòng kiểm tra + đóng gói
     "assembly_workers": "1",
     "labor_cost_per_hour": "60000",
-    "default_margin": "0.35",           # lợi nhuận mục tiêu khi báo giá
+    "default_margin": "0.35",           # lợi nhuận mục tiêu khi báo giá (% trên giá bán)
+    # phí giao hàng = giá mở cửa (cho N km đầu) + đơn giá × số km vượt; tham khảo giá xe máy giao hàng
+    # (Ahamove Siêu Tốc / gói 4H, cuối 2025) — người dùng sửa theo đơn vị vận chuyển thực tế
+    "ship_normal_base": "24000",        # không gấp: giao trong ngày / 4 giờ
+    "ship_normal_base_km": "10",
+    "ship_normal_per_km": "4000",
+    "ship_express_base": "16000",       # gấp: hỏa tốc ~30-60 phút
+    "ship_express_base_km": "2",
+    "ship_express_per_km": "5500",
     "pins_make": "purchase",            # purchase / lathe : chốt định vị mua sẵn hay tự tiện
     "order_code_prefix": "DH",
     "po_code_prefix": "PO",
@@ -326,7 +334,22 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._seed()
+
+    # cột thêm ở phiên bản sau: (bảng, cột, kiểu) — thêm vào DB cũ nếu thiếu
+    MIGRATIONS = [
+        ("customers", "distance_km", "REAL DEFAULT 0"),      # khoảng cách giao hàng (km)
+        ("orders", "urgent_delivery", "INTEGER DEFAULT 0"),  # 1 = giao gấp (hỏa tốc)
+        ("orders", "delivery_km", "REAL"),                   # km giao cho đơn này (mặc định theo khách)
+    ]
+
+    def _migrate(self) -> None:
+        for table, col, typ in self.MIGRATIONS:
+            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        self.conn.commit()
 
     @property
     def data_dir(self) -> Path:

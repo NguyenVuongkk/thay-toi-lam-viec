@@ -165,11 +165,17 @@ class NewOrderDialog(QDialog):
         self.c_email = QLineEdit()
         self.c_address = QLineEdit()
         self.c_tax = QLineEdit()
+        self.c_km = QDoubleSpinBox()
+        self.c_km.setRange(0, 5000)
+        self.c_km.setDecimals(1)
+        self.c_km.setSuffix(" km")
+        self.c_km.setToolTip("Khoảng cách từ xưởng tới khách — dùng tính phí giao hàng khi báo giá")
         cf.addRow("Người liên hệ", self.c_contact)
         cf.addRow("Điện thoại", self.c_phone)
         cf.addRow("Email", self.c_email)
         cf.addRow("Địa chỉ", self.c_address)
         cf.addRow("Mã số thuế", self.c_tax)
+        cf.addRow("Khoảng cách giao hàng", self.c_km)
         v.addWidget(self.contact_box)
 
         bb = QDialogButtonBox()
@@ -188,6 +194,7 @@ class NewOrderDialog(QDialog):
         for w, k in ((self.c_contact, "contact"), (self.c_phone, "phone"), (self.c_email, "email"),
                      (self.c_address, "address"), (self.c_tax, "tax_code")):
             w.setText((c or {}).get(k) or "")
+        self.c_km.setValue(float((c or {}).get("distance_km") or 0))
 
     @property
     def thickness(self) -> float:
@@ -199,7 +206,7 @@ class NewOrderDialog(QDialog):
                     requested_date=self.req.value(), notes=self.notes.toPlainText().strip(),
                     contact=self.c_contact.text().strip(), phone=self.c_phone.text().strip(),
                     email=self.c_email.text().strip(), address=self.c_address.text().strip(),
-                    tax_code=self.c_tax.text().strip())
+                    tax_code=self.c_tax.text().strip(), distance_km=self.c_km.value())
 
     def create(self) -> None:
         vals = self.values()
@@ -1303,6 +1310,35 @@ class OrderDialog(QDialog, TaskRunner):
         right = QVBoxLayout()
         gq = QGroupBox("Chốt giá && gửi báo giá")
         fq = QFormLayout(gq)
+        # --- giao hàng
+        self.q_urgent = QComboBox()
+        self.q_urgent.addItem("Không gấp — giao thường (trong ngày)", False)
+        self.q_urgent.addItem("Gấp — giao hỏa tốc", True)
+        self.q_km = QDoubleSpinBox()
+        self.q_km.setRange(0, 5000)
+        self.q_km.setDecimals(1)
+        self.q_km.setSingleStep(1)
+        self.q_km.setSuffix(" km")
+        self.q_km.setToolTip("Khoảng cách từ xưởng tới khách. Tự điền theo khách hàng; sửa ở đây sẽ nhớ cho "
+                             "khách này ở các đơn sau.")
+        kh = QHBoxLayout()
+        kh.addWidget(self.q_urgent, 2)
+        kh.addWidget(self.q_km, 1)
+        fq.addRow("Giao hàng", kh)
+        self.q_ship = QLabel("—")
+        self.q_ship.setToolTip("Bảng giá giao hàng sửa trong Cài đặt → Giao hàng")
+        fq.addRow("Phí giao hàng", self.q_ship)
+        self.q_urgent.currentIndexChanged.connect(self._delivery_changed)
+        self.q_km.editingFinished.connect(self._delivery_changed)
+        # --- lãi <-> giá (sửa 1 ô, ô kia tự tính)
+        self.q_margin = QDoubleSpinBox()
+        self.q_margin.setRange(-100, 95)
+        self.q_margin.setDecimals(1)
+        self.q_margin.setSingleStep(1)
+        self.q_margin.setSuffix(" %")
+        self.q_margin.setToolTip("Lãi tính trên giá bán: (Doanh thu − Tổng chi phí) / Doanh thu.\n"
+                                 "Sửa lãi → đơn giá tự tính; sửa đơn giá → lãi tự tính.")
+        fq.addRow("Lãi mong muốn", self.q_margin)
         self.q_price = _money_spin()
         self.b_use_sugg = _btn("Dùng giá đề xuất")
         self.b_use_sugg.clicked.connect(lambda: self.estimate and self.q_price.setValue(
@@ -1313,7 +1349,11 @@ class OrderDialog(QDialog, TaskRunner):
         fq.addRow("Đơn giá chốt / bộ", ph)
         self.q_total = QLabel("—")
         fq.addRow("Thành tiền", self.q_total)
-        self.q_price.valueChanged.connect(self._update_total)
+        self.q_profit = QLabel("—")
+        fq.addRow("Tiền lãi cả đơn", self.q_profit)
+        self._syncing = False
+        self.q_price.valueChanged.connect(self._price_changed)
+        self.q_margin.valueChanged.connect(self._margin_changed)
         self.q_prom = DateOpt("Chưa hứa")
         fq.addRow("Ngày hứa giao", self.q_prom)
         self.b_quote_pdf = _btn("Xuất báo giá PDF")
@@ -1338,7 +1378,85 @@ class OrderDialog(QDialog, TaskRunner):
         return w
 
     def _update_total(self) -> None:
-        self.q_total.setText(money(self.q_price.value() * int(self.o.get("quantity") or 1)))
+        qty = int(self.o.get("quantity") or 1)
+        self.q_total.setText(money(self.q_price.value() * qty))
+        e = self.estimate
+        if e:
+            profit = self.q_price.value() * qty - float(e["total_cost"])
+            self.q_profit.setText(money(profit))
+            self.q_profit.setStyleSheet("font-weight:700;color:%s;" % ("#15803d" if profit >= 0 else "#b91c1c"))
+        else:
+            self.q_profit.setText("— (bấm Ước tính để biết giá vốn)")
+            self.q_profit.setStyleSheet("color:#6b7280;")
+        self.q_margin.setEnabled(bool(e))
+
+    def _sets(self) -> int:
+        return int((self.estimate or {}).get("sets") or self.o.get("quantity") or 1)
+
+    def _price_changed(self, *_a) -> None:
+        if not self._syncing and self.estimate:
+            self._syncing = True
+            try:
+                m = W.margin_from_price(self.estimate["total_cost"], self.q_price.value(), self._sets())
+                self.q_margin.setValue(m * 100)
+            finally:
+                self._syncing = False
+        self._update_total()
+
+    def _margin_changed(self, *_a) -> None:
+        if not self._syncing and self.estimate:
+            self._syncing = True
+            try:
+                self.q_price.setValue(W.price_from_margin(self.estimate["total_cost"], self.q_margin.value() / 100,
+                                                          self._sets(), round_to=1000))
+            finally:
+                self._syncing = False
+        self._update_total()
+
+    def _delivery_changed(self, *_a) -> None:
+        """Đổi gấp/không gấp hoặc km: lưu cho đơn + khách, tính lại phí giao và giá vốn (giữ nguyên % lãi)."""
+        if self._syncing:
+            return
+        km, urgent = self.q_km.value(), bool(self.q_urgent.currentData())
+        try:
+            W.set_delivery(self.db, self.order_id, km, urgent)
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không lưu được thông tin giao hàng", e)
+            return
+        self.o["delivery_km"], self.o["urgent_delivery"] = km, int(urgent)
+        ship = W.shipping_cost(self.db, km, urgent)
+        e = self.estimate
+        if e:
+            margin = self.q_margin.value() / 100
+            e["total_cost"] = round(float(e["total_cost"]) - float(e.get("shipping_cost") or 0) + ship)
+            e["shipping_cost"], e["delivery_km"], e["urgent_delivery"] = round(ship), km, urgent
+            e["suggested_unit_price"] = W.price_from_margin(
+                e["total_cost"], float(self.db.get_setting("default_margin", "0.35")), self._sets())
+            self._refresh_quote()
+            self._syncing = True
+            try:
+                self.q_margin.setValue(margin * 100)
+            finally:
+                self._syncing = False
+            self._margin_changed()
+        self._show_ship(ship, km, urgent)
+
+    def _show_ship(self, ship: float, km: float, urgent: bool) -> None:
+        if km <= 0:
+            self.q_ship.setText("0 đ — chưa nhập khoảng cách (khách tự lấy hàng?)")
+        else:
+            self.q_ship.setText(f"<b>{money(ship)}</b> ({'hỏa tốc' if urgent else 'giao thường'}, {km:g} km)")
+
+    def _load_delivery(self) -> None:
+        self._syncing = True
+        try:
+            km = W.order_delivery_km(self.db, self.order_id)
+            urgent = bool(self.o.get("urgent_delivery"))
+            self.q_km.setValue(km)
+            self.q_urgent.setCurrentIndex(1 if urgent else 0)
+        finally:
+            self._syncing = False
+        self._show_ship(W.shipping_cost(self.db, km, urgent), km, urgent)
 
     def run_estimate(self) -> None:
         oid = self.order_id
@@ -1349,6 +1467,7 @@ class OrderDialog(QDialog, TaskRunner):
         self.estimate = est
         if not self.o.get("unit_price"):
             self.q_price.setValue(float(est["suggested_unit_price"]))
+        self._price_changed()
         if not self.o.get("promised_date"):
             self.q_prom.set_value(str(est["delivery_date"]))
         self.reload(emit=True)
@@ -1390,11 +1509,14 @@ class OrderDialog(QDialog, TaskRunner):
         self.qk["price"].setText(money(e["suggested_unit_price"]))
         tot = float(e["total_cost"] or 0) or 1.0
         margin = float(self.db.get_setting("default_margin", "0.35"))
+        km = float(e.get("delivery_km") or 0)
         rows = [("Vật liệu & vật tư mua", e["material_cost"]), ("Gia công CNC", e["machining_cost"]),
-                ("Lắp ráp", e["assembly_cost"]), ("Thiết kế / kiểm tra bản vẽ", e["design_cost"])]
+                ("Lắp ráp", e["assembly_cost"]), ("Thiết kế / kiểm tra bản vẽ", e["design_cost"]),
+                (f"Giao hàng ({'hỏa tốc' if e.get('urgent_delivery') else 'thường'}, {km:g} km)",
+                 e.get("shipping_cost") or 0)]
         crow = [{"item": n, "value": v, "pct": f"{100 * v / tot:.0f}%"} for n, v in rows]
         crow.append({"item": "TỔNG GIÁ VỐN", "value": e["total_cost"], "pct": "100%"})
-        crow.append({"item": f"Giá đề xuất cả đơn (lãi {margin * 100:.0f}%, {e['sets']} bộ)",
+        crow.append({"item": f"Giá đề xuất cả đơn (lãi mặc định {margin * 100:.0f}%, {e['sets']} bộ)",
                      "value": e["suggested_unit_price"] * e["sets"], "pct": ""})
         self.t_cost.set_rows(crow)
         self.t_cost.model_.row_background = lambda r: "#eef2ff" if r["item"].startswith(("TỔNG", "Giá đề xuất")) else None
@@ -1753,6 +1875,7 @@ class OrderDialog(QDialog, TaskRunner):
         self.t_files.set_rows(files)
         if o.get("unit_price"):
             self.q_price.setValue(float(o["unit_price"]))
+        self._load_delivery()
         if o.get("promised_date"):
             self.q_prom.set_value(o["promised_date"])
         for fn in (self._refresh_board, self._refresh_design, self._refresh_quote, self._refresh_release,

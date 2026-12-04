@@ -10,7 +10,7 @@ from .db import Database, now_str
 from .models import JIG_TYPES, ORDER_STATUSES, FILE_KINDS, JigDesign
 from .documents.fmt import parse_date
 
-CUSTOMER_FIELDS = ("address", "phone", "contact", "tax_code", "email")
+CUSTOMER_FIELDS = ("address", "phone", "contact", "tax_code", "email", "distance_km")
 OPEN_STATUSES = ("quoting", "design_review", "machining", "assembly", "waiting_delivery")
 EXPENSE_CATEGORIES: dict[str, str] = {
     "material": "Vật liệu",

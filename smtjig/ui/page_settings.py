@@ -500,6 +500,20 @@ class SettingsPage(QWidget):
         f2.addRow("Thuế VAT:", self.sp_vat)
         f2.addRow("Thời gian chờ phôi mặc định:", self.sp_plate)
         f2.addRow("Chốt định vị:", self.cb_pins)
+        # phí giao hàng = giá mở cửa cho N km đầu + đơn giá × km vượt
+        self.ship_w: dict[str, QAbstractSpinBox] = {}
+        for key, title in (("ship_normal", "Giao thường (không gấp):"), ("ship_express", "Giao hỏa tốc (gấp):")):
+            row = QHBoxLayout()
+            b = _num_widget("money", {"suffix": " đ", "max": 100_000_000})
+            bk = self._dspin(0, 1000, 1, 1, " km đầu")
+            pk = _num_widget("money", {"suffix": " đ/km", "max": 10_000_000})
+            for wdg, txt in ((b, None), (QLabel("cho"), None), (bk, None), (QLabel(", thêm"), None), (pk, None)):
+                row.addWidget(wdg)
+            row.addStretch(1)
+            f2.addRow(title, row)
+            self.ship_w[f"{key}_base"], self.ship_w[f"{key}_base_km"], self.ship_w[f"{key}_per_km"] = b, bk, pk
+        f2.addRow("", QLabel("<i style='color:#6b7280'>Mặc định theo giá xe máy giao hàng tham khảo "
+                             "(Ahamove cuối 2025) — sửa theo đơn vị bạn dùng.</i>"))
         grid.addWidget(g2, 0, 1)
 
         # --- Mã chứng từ
@@ -588,6 +602,8 @@ class SettingsPage(QWidget):
         self._set_holidays([t.strip()[:10] for t in re.split(r"[,;\s]+", self.db.get_setting("holidays", ""))
                             if t.strip()])
         self.sp_qc.setValue(int(g("qc_buffer_days", 1)))
+        for k, wdg in self.ship_w.items():
+            wdg.setValue(g(k, 0))
         self.sp_workers.setValue(int(g("assembly_workers", 1)))
         self.sp_labor.setValue(g("labor_cost_per_hour", 60000))
         self.sp_margin.setValue(g("default_margin", 0.35) * 100)
@@ -634,6 +650,7 @@ class SettingsPage(QWidget):
             "assembly_workers": str(self.sp_workers.value()),
             "labor_cost_per_hour": f"{self.sp_labor.value():.0f}",
             "default_margin": f"{self.sp_margin.value() / 100:g}",
+            **{k: f"{wdg.value():g}" for k, wdg in self.ship_w.items()},
             "vat_rate": f"{self.sp_vat.value() / 100:g}",
             "plate_lead_days": str(self.sp_plate.value()),
             "pins_make": self.cb_pins.currentData(),

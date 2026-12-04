@@ -42,3 +42,20 @@ def test_full_flow(db, jig_type):
     assert O.get_order(db, oid)["status"] == "waiting_delivery"
     _, gh = W.deliver(db, oid, receiver="Anh B")
     assert gh.exists() and O.get_order(db, oid)["status"] == "delivered"
+
+
+def test_shipping_and_margin(db):
+    """Phí giao hàng theo km + gấp/không gấp; lãi <-> giá đổi qua lại."""
+    assert W.shipping_cost(db, 0) == 0
+    assert W.shipping_cost(db, 5, urgent=False) == 24000            # trong 10 km đầu
+    assert W.shipping_cost(db, 15, urgent=False) == 24000 + 5 * 4000
+    assert W.shipping_cost(db, 15, urgent=True) == 88000             # 87.500 làm tròn lên 1.000
+    assert W.shipping_cost(db, 15, urgent=True) > W.shipping_cost(db, 15, urgent=False)
+    p = W.price_from_margin(1_000_000, 0.3, 2, round_to=0)
+    assert abs(W.margin_from_price(1_000_000, p, 2) - 0.3) < 1e-9
+    oid = O.create_order(db, "Khách KM", "reflow_carrier", 1, distance_km=12)
+    assert W.order_delivery_km(db, oid) == 12
+    W.set_delivery(db, oid, 30, True)
+    assert W.order_delivery_km(db, oid) == 30 and O.get_order(db, oid)["urgent_delivery"] == 1
+    oid2 = O.create_order(db, "Khách KM", "reflow_carrier", 1)
+    assert W.order_delivery_km(db, oid2) == 30                      # nhớ km theo khách

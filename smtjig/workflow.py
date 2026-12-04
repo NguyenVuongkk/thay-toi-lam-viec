@@ -29,7 +29,7 @@ from . import orders as O
 def import_board_files(db: Database, order_id: int, paths: list[Any], thickness: float = 1.6
                        ) -> tuple[BoardData, list[Component]]:
     """Lưu file vào thư mục đơn, phân tích bảng mạch, trả (board, linh kiện cần xác nhận kích thước)."""
-    from .gerber.board import analyze_board, collect_files, identify_layer
+    from .gerber.board import NC_ROLES, analyze_board, collect_files, identify_layer
 
     o = O.get_order(db, order_id)
     in_dir = O.order_dir(db, order_id) / "input"
@@ -44,8 +44,8 @@ def import_board_files(db: Database, order_id: int, paths: list[Any], thickness:
                 kind = "gerber"
             else:
                 role = identify_layer(src)
-                kind = kind_map.get(role, "drill" if role.startswith("drill") else
-                                    "other" if role == "unknown" else "gerber")
+                kind = kind_map.get(role, "drill" if role in NC_ROLES else
+                                    "other" if role in ("unknown", "doc", "netlist") else "gerber")
             O.add_order_file(db, order_id, src, kind)
     # Phân tích trên các file đã gom (không gồm ảnh)
     board_files = [f for f in files if f.suffix.lower() not in (".jpg", ".jpeg", ".png", ".bmp")]

@@ -150,6 +150,7 @@ def _enrich(db: Database, r: Any) -> dict:
 _ORDER_SQL = """
 SELECT o.*, c.name AS customer_name, c.address AS customer_address, c.phone AS customer_phone,
        c.contact AS customer_contact, c.tax_code AS customer_tax_code, c.email AS customer_email,
+       c.design_params AS customer_design_params,
        COALESCE((SELECT SUM(qty) FROM deliveries d WHERE d.order_id=o.id),0) AS delivered_qty,
        COALESCE((SELECT SUM(amount) FROM payments p WHERE p.order_id=o.id),0) AS paid_amount
 FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
@@ -171,6 +172,29 @@ def list_orders(db: Database, status: Optional[str] = None, search: str = "") ->
         params += [s, s, s, s]
     sql = _ORDER_SQL + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY o.id DESC"
     return [_enrich(db, r) for r in db.q(sql, params)]
+
+
+def customer_design_params(db: Database, customer: str | int | None) -> dict:
+    """Tham số thiết kế mặc định riêng của khách (JSON trong customers.design_params)."""
+    import json
+    if customer in (None, ""):
+        return {}
+    col = "id" if isinstance(customer, int) else "name"
+    r = db.q1(f"SELECT design_params FROM customers WHERE {col}=?", (customer,))
+    if not r or not (r["design_params"] or "").strip():
+        return {}
+    try:
+        d = json.loads(r["design_params"])
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def set_customer_design_params(db: Database, customer_name: str, params: dict) -> None:
+    import json
+    cid = get_or_create_customer(db, customer_name)
+    db.x("UPDATE customers SET design_params=? WHERE id=?",
+         (json.dumps(params or {}, ensure_ascii=False, indent=1), cid))
 
 
 def get_order(db: Database, order_id: int) -> dict:

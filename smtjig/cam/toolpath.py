@@ -812,6 +812,11 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
                  lambda pb, p: slot(pb, [tuple(q) for q in f.polygon], f.width, -depth, tool, p, o)))
         return segs
 
+    if f.kind == "engrave":
+        if f.text:
+            W.append(f"{name}: khắc chữ '{f.text}' - dùng chương trình khắc riêng (chưa sinh G-code).")
+        return segs
+
     W.append(f"{name}: loại feature '{f.kind}' chưa hỗ trợ - bỏ qua.")
     return segs
 

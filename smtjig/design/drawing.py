@@ -151,7 +151,18 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
     feats = part.features
     pockets = sorted([f for f in feats if f.kind == "pocket"], key=lambda f: f.depth)
     for f in pockets:
+        if f.side == "bottom":     # hốc mặt dưới (VD bậc ray): nét đứt, không tô
+            ax.add_patch(MPoly(f.polygon, closed=True, fill=False, ec="#c46a00", lw=0.7, ls=(0, (4, 2)),
+                               zorder=4.5))
+            continue
         ax.add_patch(MPoly(f.polygon, closed=True, fc=_depth_color(f.depth, T), ec="#2b4c6f", lw=0.5, zorder=3))
+    for f in feats:
+        if f.kind == "engrave":
+            if f.text:
+                ax.text(f.x, f.y, f.text, fontsize=5, color="#b03a8a", zorder=9, va="center",
+                        ha={"left": "left", "right": "right"}.get(f.align, "center"))
+            elif f.polygon:
+                ax.add_patch(MPoly(f.polygon, closed=True, fill=False, ec="#b03a8a", lw=0.6, zorder=9))
     for f in feats:
         if f.kind == "through_cut":
             ax.add_patch(MPoly(f.polygon, closed=True, fc="white", ec=THRU_C, lw=0.9, hatch="xxx", zorder=4))
@@ -209,9 +220,11 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
 def _depth_legend(part: JigPart) -> list[tuple]:
     rows: dict[tuple, int] = {}
     for f in part.features:
-        if f.kind == "profile":
+        if f.kind in ("profile", "engrave"):
             continue
-        if f.kind == "hole":
+        if f.kind == "pocket" and f.side == "bottom":
+            key = ("pocket", f.depth, "bottom", "")
+        elif f.kind == "hole":
             key = ("hole", f.d, f.depth >= part.thickness - 1e-6, f.tolerance)
         elif f.kind == "counterbore":
             key = ("counterbore", f.d, f.depth, "")
@@ -227,6 +240,8 @@ def _depth_legend(part: JigPart) -> list[tuple]:
 def _legend_text(key, n, T):
     kind = key[0]
     if kind == "pocket":
+        if key[2] == "bottom":
+            return f"Bậc MẶT DƯỚI sâu {fmt(key[1])} (còn {fmt(T - key[1])})", n
         return f"Hốc sâu {fmt(key[1])} (đáy còn {fmt(T - key[1])})", n
     if kind == "through_cut":
         return "Khoét thủng / cửa sổ", n
@@ -542,6 +557,10 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
     out_pdf = Path(out_pdf)
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     company = _company(db)
+    rot = design.params.get("board_rotation_applied") or 0
+    if board is not None and rot:
+        from .generator import rotate_board
+        board = rotate_board(board, rot)
     cnc = [p for p in design.parts if p.make == "cnc"]
     n_pages = 1 + len(cnc)
     with PdfPages(str(out_pdf)) as pdf:
@@ -571,78 +590,13 @@ def _layer(doc, name: str, color: int | None = None) -> str:
     return name
 
 
-def export_part_dxf(part: JigPart, path: Path) -> Path:
-    """Xuất 1 chi tiết ra DXF R2010, mỗi loại nguyên công 1 layer; độ sâu ghi bằng text.
-
-    Layer: OUTLINE, POCKET_<sâu>, THROUGH, HOLE, CBORE, CHAMFER, SLOT, TEXT.
-    Feature mặt dưới (trừ CHAMFER) có hậu tố _BOT; tọa độ vẫn nhìn từ mặt trên.
+def export_part_dxf(part: JigPart, path: Path, design: JigDesign | None = None,
+                    info: dict | None = None) -> Path:
+    """Xuất bản vẽ DXF 1 chi tiết theo quy ước xưởng (xem dxf_drawing.py):
+    hình 1:1, khung A3 phóng theo tỉ lệ, layer F<sâu>/B<sâu>/THR/cnc khac chu, bảng độ sâu bên trái.
     """
-    import ezdxf
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    doc = ezdxf.new("R2010", setup=True)
-    doc.header["$INSUNITS"] = 4   # mm
-    if "VN" not in doc.styles:
-        doc.styles.new("VN", dxfattribs={"font": "arial.ttf"})
-    msp = doc.modelspace()
-    for name in ("OUTLINE", "THROUGH", "HOLE", "CBORE", "CHAMFER", "SLOT", "TEXT"):
-        _layer(doc, name)
-    th = 2.0
-
-    def text(s, x, y, layer="TEXT", h=th):
-        t = msp.add_text(s, dxfattribs={"layer": layer, "height": h, "style": "VN"})
-        t.set_placement((x, y))
-
-    def bot(layer: str, f) -> str:
-        return layer + "_BOT" if f.side == "bottom" and layer != "CHAMFER" else layer
-
-    msp.add_lwpolyline(part.outline, close=True, dxfattribs={"layer": "OUTLINE"})
-    depths = sorted({f.depth for f in part.features if f.kind == "pocket"})
-    for f in part.features:
-        if f.kind == "profile":
-            continue
-        if f.kind == "pocket":
-            ci = 1 + (depths.index(f.depth) % 6) + 140
-            ln = _layer(doc, bot(f"POCKET_{f.depth:.2f}", f), ci)
-            msp.add_lwpolyline(f.polygon, close=True, dxfattribs={"layer": ln})
-            cx, cy = _centroid(f.polygon)
-            text(f"S{f.depth:.2f}", cx, cy, ln, 1.5)
-        elif f.kind == "through_cut":
-            ln = _layer(doc, bot("THROUGH", f))
-            msp.add_lwpolyline(f.polygon, close=True, dxfattribs={"layer": ln})
-            cx, cy = _centroid(f.polygon)
-            text("THỦNG", cx, cy, ln, 1.5)
-        elif f.kind == "chamfer":
-            ln = _layer(doc, "CHAMFER")
-            msp.add_lwpolyline(f.polygon, close=True, dxfattribs={"layer": ln})
-            x, y = f.polygon[0]
-            text(f"VÁT {f.depth:.2f}x45° MẶT DƯỚI", x, y - 2.5, ln, 1.5)
-        elif f.kind == "hole":
-            ln = _layer(doc, bot("HOLE", f))
-            msp.add_circle((f.x, f.y), f.d / 2, dxfattribs={"layer": ln})
-            d = "THỦNG" if f.depth >= part.thickness - 1e-6 else f"SÂU {f.depth:.2f}"
-            text(f"Ø{fmt(f.d)}{' ' + f.tolerance if f.tolerance else ''} {d}", f.x + f.d / 2 + 0.5,
-                 f.y + 0.5, ln, 1.2)
-        elif f.kind == "counterbore":
-            ln = _layer(doc, bot("CBORE", f))
-            msp.add_circle((f.x, f.y), f.d / 2, dxfattribs={"layer": ln})
-            text(f"KHOÉT BẬC Ø{fmt(f.d)} SÂU {f.depth:.2f}", f.x + f.d / 2 + 0.5, f.y - 2.0, ln, 1.2)
-        elif f.kind == "slot":
-            ln = _layer(doc, bot("SLOT", f))
-            pts = list(f.polygon)
-            closed = len(pts) > 2 and pts[0] == pts[-1]
-            if closed:
-                pts = pts[:-1]
-            pl = msp.add_lwpolyline(pts, close=closed, dxfattribs={"layer": ln})
-            pl.dxf.const_width = 0
-            x, y = pts[0]
-            text(f"RÃNH RỘNG {fmt(f.width)} SÂU {f.depth:.2f}", x, y + 1.5, ln, 1.5)
-    x0, y0, x1, y1 = _bounds(part.outline)
-    text(f"{part.part_no} - {part.name}", x0, y1 + 8, h=3.5)
-    text(f"{part.material} DÀY {fmt(part.thickness)} - PHÔI {fmt(part.stock_x)}x{fmt(part.stock_y)} - "
-         f"SL {part.qty}/BỘ - GỐC (0,0) = GÓC DƯỚI-TRÁI PHÔI, Z0 MẶT TRÊN", x0, y1 + 3, h=2.0)
-    doc.saveas(str(path))
-    return path
+    from .dxf_drawing import export_part_drawing
+    return export_part_drawing(part, path, design, info)
 
 
 def _centroid(poly):
@@ -651,8 +605,9 @@ def _centroid(poly):
     return p.x, p.y
 
 
-def export_design_dxf(design: JigDesign, out_dir: Path) -> list[Path]:
+def export_design_dxf(design: JigDesign, out_dir: Path, info: dict | None = None) -> list[Path]:
     """Xuất DXF cho mọi chi tiết CNC: <out_dir>/<part_no>.dxf."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    return [export_part_dxf(p, out_dir / f"{p.part_no}.dxf") for p in design.parts if p.make == "cnc"]
+    return [export_part_dxf(p, out_dir / f"{p.part_no}.dxf", design, info)
+            for p in design.parts if p.make == "cnc"]

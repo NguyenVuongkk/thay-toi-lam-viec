@@ -293,7 +293,9 @@ def _yes(v: Any) -> str:
 WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 COMPANY_FIELDS = [("company_name", "Tên công ty"), ("company_address", "Địa chỉ"),
                   ("company_phone", "Điện thoại"), ("company_tax_code", "Mã số thuế"),
-                  ("company_email", "Email"), ("company_bank", "Tài khoản ngân hàng")]
+                  ("company_email", "Email"), ("company_bank", "Tài khoản ngân hàng"),
+                  ("designer_name", "Người thiết kế (khung tên bản vẽ)"),
+                  ("drawing_tech_notes", "Yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)")]
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_]{1,8}$")
 
 

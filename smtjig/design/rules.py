@@ -72,6 +72,54 @@ COMMON_RULES: dict = {
 
 # ---------------------------------------------------------------- theo loại jig
 TYPE_RULES: dict[str, dict] = {
+    # Carrier SMT: khay đỡ PCB chạy suốt dây chuyền (in kem → gắn chip → reflow).
+    # Mặc định nhôm; khách riêng (VD Durostone, mã khắc, kích thước) đặt trong tham số khách hàng.
+    "smt_carrier": {
+        "material": "Nhôm 6061", "thickness": 5.0,
+        "jig_w": None, "jig_h": None,  # kích thước jig khách yêu cầu (X theo chiều chạy); None = tự tính
+        "jig_size_step": 5.0,          # tự tính: làm tròn lên bội số này
+        "margin_x": 30.0, "margin_y": 25.0,
+        "board_rotation": "auto",      # auto / 0 / 90 / -90 / 180 (độ, ngược chiều kim đồng hồ)
+        "outer_corner_radius": 3.0,
+        "board_clearance": 0.2,        # hốc hạ bảng mạch rộng hơn PCB 0.2/cạnh
+        "seat_extra": -0.1,            # sâu hốc hạ PCB = dày PCB − 0.1 (PCB nhô 0.1)
+        "seat_tolerance": "±0.05",
+        "seat_slot_fill": 3.0,         # rãnh/khe trên viền PCB hẹp hơn giá trị này → hốc phay phẳng qua
+        "pocket_tool_d": 2.0,          # khoét giảm ứng suất góc hốc hạ PCB R1
+        # ray mặt sau (bậc hạ ở mặt dưới 4 cạnh để ăn vào ray băng tải)
+        "rail_sides": "all",           # all / x (2 cạnh song song trục X) / y / none
+        "rail_width": 10.0,
+        "rail_thickness": 2.0,         # chiều dày còn lại của ray → sâu bậc = dày jig − rail_thickness
+        "rail_overrun": 1.0,           # dao chạy lố ra ngoài biên jig
+        # khoét thủng dưới bảng mạch
+        "open_through": True,          # ưu tiên mở thủng hết vùng giữa
+        "through_ledge": 2.5,          # gờ đỡ mép PCB giữ lại quanh viền
+        "rib_width": 2.5,              # gân đỡ PCB
+        "rib_pitch_x": 70.0,           # khoảng cách gân tối đa
+        "rib_pitch_y": 35.0,
+        "rib_search": 8.0,             # dịch gân ±mm để tránh linh kiện mặt dưới
+        "rib_avoid_comps": True,       # False = gân theo lưới đều, không khoét tránh linh kiện (pad phẳng)
+        "bottom_comp_clearance": 1.0,  # khe hở quanh linh kiện mặt dưới khi khoét tránh gân/gờ
+        "window_corner_r": 2.0,        # bo góc cửa sổ thủng (dao D4)
+        # hốc móc tay (chữ nhật) giữa 2 cạnh dài PCB
+        "finger_notch": True,
+        "finger_rect_len": 48.0,
+        "finger_in": 4.5,              # ăn vào trong PCB
+        "finger_out": 12.5,            # ra ngoài mép PCB (tự rút ngắn để cách ray ≥ 3mm)
+        "finger_floor": 1.5,           # đáy còn lại → sâu = dày jig − finger_floor
+        "finger_corner_r": 3.0,
+        "handles": False,
+        "handle_slot": [30.0, 10.0],
+        # khắc chữ mặt trên
+        "engrave": True,
+        "jig_name": "",                # tên jig khách yêu cầu; rỗng = "<tên bảng mạch> SMT Carrier"
+        "engrave_code": "",            # mã khắc của khách, VD "IM19855"
+        "engrave_h": 5.0,
+        "engrave_arrow": True,         # mũi tên chiều chạy băng tải
+        "flow_dir": "+x",              # +x / -x
+        "locating_pins": False,
+        "drawing_note": "",            # ghi chú đỏ trên bản vẽ, VD "làm trước 1 pcs gửi khách làm mẫu"
+    },
     "wave_pallet": {
         "material": "Durostone", "thickness": 8.0,
         "margin_x": 25.0,              # đầu/đuôi pallet theo chiều chạy: đủ chỗ tay cầm

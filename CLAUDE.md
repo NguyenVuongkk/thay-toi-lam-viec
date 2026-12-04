@@ -9,6 +9,9 @@
 - `smtjig/workflow.py` — luồng tổng: nhận đơn → nạp Gerber → xác nhận kích thước linh kiện (tự học) → thiết kế sơ bộ → ước tính ngày giao → báo giá → duyệt → bóc tách/DXF/CNC/vật tư/PO/lịch máy → giao hàng.
 - `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
 - `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định.
+- Loại `smt_carrier` (Carrier SMT): kích thước jig theo khách (`jig_w/jig_h`), tự xoay PCB, ray mặt sau (`rail_*`), hốc hạ PCB sâu = PCB−0.1, khoét thủng + gân, hốc móc tay chữ nhật, khắc chữ (`engrave_code`).
+- Tham số theo khách hàng: `customers.design_params` (JSON) — gộp: mặc định loại jig < khách < đơn.
+- Bản vẽ DXF: `design/dxf_drawing.py` — hình 1:1, khung A3 phóng hệ số s; layer F<sâu>/B<sâu>/THR/"cnc khac chu"/"phoi day T"/98/DIM; màu cố định: biên 1, hạ PCB 7, thủng 6, tâm 8, ray 32, tay cầm 5, kích thước 5, khắc 11, hốc khác 3,4,9…; KHÔNG dùng màu 2.
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.

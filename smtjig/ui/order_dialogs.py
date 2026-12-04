@@ -894,6 +894,14 @@ class OrderDialog(QDialog, TaskRunner):
         self.p_json.setPlaceholderText('VD: {"finger_notch": false, "clip_count": 6}')
         self.p_json.setFixedHeight(54)
         gal.addWidget(self.p_json)
+        self.p_cust = QLabel()
+        self.p_cust.setWordWrap(True)
+        gal.addWidget(self.p_cust)
+        self.b_save_cust = _btn("Lưu làm mặc định cho khách hàng này")
+        self.b_save_cust.setToolTip("Lưu vật liệu, độ dày, kích thước jig, ray, mã khắc… để các đơn sau của "
+                                    "khách này tự dùng")
+        self.b_save_cust.clicked.connect(self._save_customer_params)
+        gal.addWidget(self.b_save_cust)
         lv.addWidget(ga)
         bh = QHBoxLayout()
         self.b_defaults = _btn("Khôi phục mặc định")
@@ -950,11 +958,35 @@ class OrderDialog(QDialog, TaskRunner):
         self._shown_design: Optional[dict] = None
         return w
 
-    def _load_param_defaults(self) -> None:
+    def _customer_params(self) -> dict:
+        return O.customer_design_params(self.db, self.o.get("customer_id"))
+
+    def _base_rules(self) -> dict:
         from ..design.rules import get_rules
-        jt = self.o.get("jig_type") or "wave_pallet"
-        self._fill_params(get_rules(jt))
+        return get_rules(self.o.get("jig_type") or "wave_pallet", self._customer_params())
+
+    def _show_customer_params(self) -> None:
+        cp = self._customer_params()
+        self.p_cust.setText(("Mặc định của khách: " + json.dumps(cp, ensure_ascii=False)) if cp else
+                            "Khách hàng này chưa có tham số mặc định riêng.")
+
+    def _save_customer_params(self) -> None:
+        name = (self.o.get("customer_name") or "").strip()
+        if not name:
+            error_box(self, "Chưa có khách hàng", "Đơn hàng chưa gắn khách hàng.")
+            return
+        try:
+            p = {**self._customer_params(), **self.design_params()}
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Tham số không hợp lệ", e)
+            return
+        O.set_customer_design_params(self.db, name, p)
+        self._show_customer_params()
+
+    def _load_param_defaults(self) -> None:
+        self._fill_params(self._base_rules())
         self.p_json.clear()
+        self._show_customer_params()
 
     def _fill_params(self, r: dict) -> None:
         mat = r.get("material") or ""
@@ -968,9 +1000,8 @@ class OrderDialog(QDialog, TaskRunner):
             s.setValue(float(val) if isinstance(val, (int, float)) and val is not None else 0.0)
 
     def design_params(self) -> dict:
-        """Chỉ trả tham số khác mặc định + JSON nâng cao."""
-        from ..design.rules import get_rules
-        rules = get_rules(self.o["jig_type"])
+        """Chỉ trả tham số khác mặc định (loại jig + mặc định khách hàng) + JSON nâng cao."""
+        rules = self._base_rules()
         p: dict = {}
         if self.p_mat.currentText() and self.p_mat.currentText() != rules.get("material"):
             p["material"] = self.p_mat.currentText()

@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS customers (
     phone TEXT DEFAULT '',
     contact TEXT DEFAULT '',
     tax_code TEXT DEFAULT '',
-    email TEXT DEFAULT ''
+    email TEXT DEFAULT '',
+    design_params TEXT DEFAULT ''       -- JSON tham số thiết kế mặc định riêng cho khách
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -315,6 +316,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "sched_group_window_days": "2",
     "qc_minutes_base": "20",
     "qc_minutes_per_set": "10",
+    "designer_name": "",                # người thiết kế ghi trên khung tên bản vẽ DXF
+    "drawing_tech_notes": "",           # yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)
 }
 
 
@@ -326,7 +329,15 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._seed()
+
+    def _migrate(self) -> None:
+        """Thêm cột mới cho CSDL tạo từ phiên bản cũ."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(customers)")}
+        if "design_params" not in cols:
+            self.conn.execute("ALTER TABLE customers ADD COLUMN design_params TEXT DEFAULT ''")
+            self.conn.commit()
 
     @property
     def data_dir(self) -> Path:

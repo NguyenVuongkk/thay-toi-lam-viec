@@ -6,7 +6,7 @@ if not exist .venv (
   .venv\Scripts\pip install -r requirements.txt
 )
 .venv\Scripts\pip install pyinstaller
-.venv\Scripts\pyinstaller --noconfirm --windowed --name SMTJigManager --collect-data ezdxf --collect-data matplotlib run.py
+.venv\Scripts\pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" run.py
 echo.
 echo Xong. File chay: dist\SMTJigManager\SMTJigManager.exe
 pause

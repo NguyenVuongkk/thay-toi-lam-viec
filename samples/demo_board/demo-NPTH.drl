@@ -1,0 +1,21 @@
+M48
+; DRILL file {SMTJig make_sample} - NPTH, INCH LZ 2.4 implicit
+; #@! TF.FileFunction,NonPlated,1,2,NPTH
+INCH,LZ
+; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill
+T1C0.0787
+; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill
+T2C0.1260
+%
+G90
+G05
+T1
+X022835Y03937
+X06378Y015748
+T2
+X02126Y013386
+X065354Y013386
+X02126Y041732
+X065354Y041732
+T0
+M30

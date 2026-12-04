@@ -1,0 +1,20 @@
+name: Build Windows EXE
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller pytest
+      - run: python -m pytest tests -q --ignore=tests/test_ui_main.py --ignore=tests/test_ui_pages.py
+      - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" run.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMTJigManager-windows
+          path: dist/SMTJigManager

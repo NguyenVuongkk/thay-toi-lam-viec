@@ -138,7 +138,7 @@ _LAYER_AFTER = {"cu", "mask", "paste", "silk", "silks", "silkscreen", "fab", "cr
                 "adhesive", "cream", "stop", "place", "names", "values", "docu", "keepout", "restrict",
                 "glue", "legend", "overlay", "solder", "copper", "tests", "finish", "gold"}
 _CJK_TOP = ("顶", "正面", "表面", "部品面", "上层", "元件面")
-_CJK_BOT = ("底", "背面", "裏面", "はんだ面", "下层", "焊接面")
+_CJK_BOT = ("底", "背面", "裏面", "はんだ面", "半田面", "下层", "焊接面")
 
 
 @dataclass
@@ -212,7 +212,8 @@ def classify_name(text: str, gerber: bool = True) -> NameInfo:
             or "钻孔图" in raw:
         return NameInfo("drill_map", 80)
     # 2) bản vẽ lắp ráp / fab
-    if t & {"assembly", "assy", "asm", "courtyard", "courtyards", "crtyd", "docu", "装配"} or "装配" in raw:
+    if t & {"assembly", "assy", "asm", "courtyard", "courtyards", "crtyd"} or "docu" in t and side \
+            or "装配" in raw:
         return typed("assembly")
     if "ast" in t or "asb" in t:
         return typed("assembly", "top" if "ast" in t else "bottom")
@@ -225,7 +226,7 @@ def classify_name(text: str, gerber: bool = True) -> NameInfo:
         return typed("glue")
     # 4) khoan (nội dung Gerber): quyết định sau theo thống kê
     if t & {"drill", "drl", "ncdrill", "holes", "hole", "pth", "npth", "through", "thru", "slot", "slots",
-            "bohr", "bohrung", "khoan"} or "钻" in raw:
+            "bohr", "bohrung", "khoan"} or "钻" in raw or "穴" in raw:
         return NameInfo(None, 0, drillish=True, plated=name_plated(raw))
     # 5) kem hàn
     if t & {"paste", "cream", "stencil", "pastemask", "solderpaste", "lotpaste", "loetpaste", "kem", "creme"} \
@@ -235,23 +236,23 @@ def classify_name(text: str, gerber: bool = True) -> NameInfo:
     if t & {"spt", "spb", "tsp", "bsp"}:
         return typed("paste", "top" if t & {"spt", "tsp"} else "bottom")
     # 6) phủ xanh (solder mask)
-    if t & {"mask", "resist", "stop", "soldermask", "solderresist", "solderstop", "stopmask", "lotstopp",
+    if t & {"mask", "resist", "soldermask", "solderresist", "solderstop", "stopmask", "lotstopp",
             "loetstopp", "solder", "lack"} or any(k in j for k in ("phuxanh", "matnahan", "sonxanh")) \
             or any(k in raw for k in ("阻焊", "绿油", "レジスト")):
         return typed("mask")
     if t & {"smt", "smb", "tsm", "bsm"}:
         return typed("mask", "top" if t & {"smt", "tsm"} else "bottom")
-    if t & {"sm", "sr"} and side:
+    if t & {"sm", "sr", "stop"} and side:
         return typed("mask")
     # 7) in lụa
-    if t & {"silk", "silks", "silkscreen", "legend", "legends", "overlay", "marking", "mark", "nomenclature",
-            "place", "names", "values", "bestueckungsdruck", "bestuckungsdruck", "positionsdruck", "lua"} \
+    if t & {"silk", "silks", "silkscreen", "legend", "legends", "overlay", "marking", "nomenclature",
+            "bestueckungsdruck", "bestuckungsdruck", "positionsdruck", "lua"} \
             or any(k in j for k in ("silkscreen", "inlua", "symbolmark")) \
             or any(k in raw for k in ("丝印", "字符", "シルク")):
         return typed("silk")
     if t & {"sst", "ssb"}:
         return typed("silk", "top" if "sst" in t else "bottom")
-    if t & {"mk", "ss", "slk", "symbol"} and side:
+    if t & {"mk", "ss", "slk", "symbol", "mark", "place", "names", "values"} and side:
         return typed("silk")
     # 8) cơ khí / v-cut (trước đường viền)
     if "vcut" in j or "vscore" in j or t & {"score", "scoring", "margin", "frame", "title", "dimensions"}:
@@ -295,7 +296,8 @@ def classify_name(text: str, gerber: bool = True) -> NameInfo:
             layer_no = nums_after[k]
             break
     copper_word = t & {"copper", "cu", "signal", "etch", "layer", "conductor", "trace", "traces", "kupfer",
-                       "dong", "art", "artwork", "routing", "lop"} or any(k in raw for k in ("线路", "铜", "层"))
+                       "dong", "art", "artwork", "routing", "lop"} \
+        or any(k in raw for k in ("线路", "铜", "层", "パターン", "配線"))
     if side and (copper_word or layer_no is not None):
         return NameInfo(f"{side}_copper", 80, layer_no=layer_no)
     if layer_no is not None:
@@ -494,16 +496,25 @@ class Guess:
     base: str = ""
 
 
-def _gerber_guess(p: Path, text: str) -> Guess:
+DRILL_EXT = {".drl", ".xln", ".txt", ".drd", ".tap", ".nc", ".exc", ".xnc", ".ncd", ".drill"}
+
+
+def _gerber_guess(p: Path, text: str, stem: Optional[str] = None) -> Guess:
+    """Vai trò file Gerber. `stem`: tên đã bỏ tiền tố tên dự án chung (nếu có)."""
     ext = p.suffix.lower()
     x2 = role_from_x2(text)
+    if x2 == "mechanical" and re.search(r"TF\.FileFunction,Keep-?out", text, re.I) \
+            and gerber_stats(text).outline_like():
+        return Guess("outline", 60, "gerber", rank=4)      # Altium GKO ghi X2 Keep-out nhưng chứa viền bảng
     if x2:
         return Guess(x2, 100, "gerber", rank=0 if x2 == "outline" else 9)
     cands: list[tuple[int, str, int, Optional[int]]] = []   # (điểm, vai trò, hạng viền, số lớp)
-    drillish = False
-    plated = None
-    for src, bonus in ((p.stem, 0),
-                       (_x2_other_text(text), -5), (_content_layer_name(text), -5)):
+    drillish = ext in DRILL_EXT
+    plated = name_plated(p.stem) if drillish else None
+    kicad = classify_name(p.stem)
+    srcs = [(p.stem if stem is None or kicad.score >= 95 else stem, 0),
+            (_x2_other_text(text), -5), (_content_layer_name(text), -5)]
+    for src, bonus in srcs:
         if not src:
             continue
         ni = classify_name(src)
@@ -514,11 +525,10 @@ def _gerber_guess(p: Path, text: str) -> Guess:
             cands.append((sc, ni.role, ni.rank, ni.layer_no))
     er, erank = _ext_role(ext)
     if er:
-        cands.append((70, er, erank, None))
-        # tên có loại lớp nhưng không rõ mặt -> lấy mặt theo đuôi
-        for i, (sc, r, rk, ln) in enumerate(cands):
-            if sc == 50 and r.startswith("top_") and er.endswith(r[4:]) and er != r:
-                cands[i] = (75, er, rk, ln)
+        # đuôi đặc thù (Altium/Eagle/Protel) tin hơn từ khóa trong tên (tên thường là tên dự án)
+        same = [c for c in cands if c[1] == er]
+        rank = min([erank] + [c[2] for c in same])
+        cands = [c for c in cands if c[0] >= 95 or c[1] == er] + [(85, er, rank, None)]
     stats = None
     if drillish or not cands or max(c[0] for c in cands) < 45:
         stats = gerber_stats(text)
@@ -526,7 +536,8 @@ def _gerber_guess(p: Path, text: str) -> Guess:
             if stats.flashes >= 2 and stats.draws == 0 and stats.round_only:
                 role = {True: "drill_pth", False: "drill_npth"}.get(plated, "drill")
                 return Guess(role, 60, "gerber", plated_known=plated is not None)
-            cands.append((60, "drill_map", 9, None))
+            if not cands or max(c[0] for c in cands) < 60:
+                cands.append((60, "drill_map", 9, None))
         elif stats.outline_like():
             cands.append((45, "outline", 5, None))
     if not cands:
@@ -696,31 +707,31 @@ def _numbered_copper(guesses: dict[Path, Guess]) -> None:
 
 
 def _dedupe(guesses: dict[Path, Guess]) -> None:
-    # 1) file giống hệt nhau (vd. cùng file ở 2 thư mục con)
-    seen: dict[tuple, Path] = {}
-    for p, g in guesses.items():
-        if g.role in ("unknown", "doc", "photo", "netlist"):
-            continue
-        try:
-            sig = (p.name.lower(), p.stat().st_size, hash(read_head(p, 8192)))
-        except OSError:
-            continue
-        if sig in seen:
-            g.role = "duplicate"
-        else:
-            seen[sig] = p
-    # 2) nhiều phiên bản cùng tên gốc (_v2, _rev3) -> giữ bản mới nhất
+    # 1) nhiều phiên bản cùng tên gốc (_v2, _rev3) -> giữ bản mới nhất
     groups: dict[tuple[str, str], list[Path]] = {}
     for p, g in guesses.items():
         if g.role in GERBER_ROLES | NC_ROLES | {"pnp", "bom", "inner_copper"}:
             groups.setdefault((g.role, g.base), []).append(p)
-    for (role, _b), ps in groups.items():
+    for (_role, _b), ps in groups.items():
         if len(ps) < 2 or len({guesses[p].version for p in ps}) < 2:
             continue
         keep = max(ps, key=lambda p: guesses[p].version)
         for p in ps:
             if p != keep:
                 guesses[p].role = "duplicate"
+    # 2) file giống hệt nhau cùng vai trò (vd. cùng file ở 2 thư mục con)
+    seen: set[tuple] = set()
+    for p, g in guesses.items():
+        if g.role not in GERBER_ROLES | {"pnp", "bom"}:   # khoan đã lọc lỗ trùng; lớp trong có thể giống nhau
+            continue
+        try:
+            sig = (g.role, p.stat().st_size, hash(read_head(p, 8192)))
+        except OSError:
+            continue
+        if sig in seen:
+            g.role = "duplicate"
+        else:
+            seen.add(sig)
     # 3) vai trò chỉ có 1 file (đồng/kem/phủ/in lụa mỗi mặt): giữ file có bằng chứng mạnh nhất
     by_role: dict[str, list[Path]] = {}
     for p, g in guesses.items():

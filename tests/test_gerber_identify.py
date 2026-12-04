@@ -164,6 +164,7 @@ def make(kind: str) -> bytes | str:
         "empty": lambda: _gbr(""), "tiny": lambda: "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*",
         "exc": lambda: exc(), "exc_inch": lambda: exc(tools="T01C0.0315\nT02C0.1260\n", metric=False),
         "exc_kicad": lambda: exc(EXC_KICAD + "FMAT,2\n"),
+        "exc_via": lambda: exc(tools="T1C0.300\nT2C0.400\n"),
         "exc_alt_pth": lambda: exc(pre=";FILE_FORMAT=2:5\n;TYPE=PLATED\n;Layer_Color=9474304\n"),
         "exc_alt_npth": lambda: exc(pre=";FILE_FORMAT=2:5\n;TYPE=NON_PLATED\n;Layer_Color=9474304\n"),
         "exc_alt_mixed": lambda: exc(pre=";FILE_FORMAT=2:5\n;TYPE=MIXED\n"),
@@ -320,7 +321,7 @@ SINGLE: list[tuple[str, str, str]] = [
     ("Gerber_Inner2.G2", "cu", "inner_copper"), ("Gerber_DrillDrawingLayer.GDD", "drillmap", "drill_map"),
     ("Gerber_DocumentLayer.GDL", "silk", "mechanical"), ("Gerber_MechanicalLayer.GME", "frame", "mechanical"),
     ("Drill_PTH_Through.DRL", "exc", "drill_pth"), ("Drill_NPTH_Through.DRL", "exc", "drill_npth"),
-    ("Drill_PTH_Through_Via.DRL", "exc", "drill_pth"), ("How-to-order-PCB.txt", "text", "doc"),
+    ("Drill_PTH_Through_Via.DRL", "exc_via", "drill_pth"), ("How-to-order-PCB.txt", "text", "doc"),
     ("PickAndPlace_PCB1_2023-03-01.csv", "pnp_easyeda", "pnp"), ("BOM_PCB1_2023-03-01.csv", "bom_jlc", "bom"),
     ("1.gbr", "lname:TopLayer", "top_copper"), ("3.ger", "lname:BottomSilkscreenLayer", "bottom_silk"),
     ("4.gbr", "lname:TopPasteMaskLayer", "top_paste"), ("5.gbr", "lname:BoardOutlineLayer", "outline"),
@@ -430,7 +431,7 @@ BUNDLES: dict[str, list[tuple[str, str, str]]] = {
     "easyeda_full": [
         ("Gerber_TopLayer.GTL", "cu", "top_copper"), ("Gerber_BottomLayer.GBL", "cu", "bottom_copper"),
         ("Gerber_BoardOutlineLayer.GKO", "outline", "outline"), ("Gerber_TopPasteMaskLayer.GTP", "pads", "top_paste"),
-        ("Drill_PTH_Through.DRL", "exc", "drill_pth"), ("Drill_PTH_Through_Via.DRL", "exc", "drill_pth"),
+        ("Drill_PTH_Through.DRL", "exc", "drill_pth"), ("Drill_PTH_Through_Via.DRL", "exc_via", "drill_pth"),
         ("Drill_NPTH_Through.DRL", "exc", "drill_npth"), ("Gerber_DrillDrawingLayer.GDD", "drillmap", "drill_map"),
         ("How-to-order-PCB.txt", "text", "doc"), ("Gerber_MechanicalLayer.GME", "frame", "mechanical")],
     "kicad_gm1_and_user": [

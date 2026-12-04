@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -45,10 +46,19 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
                 dest.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(p) as z:
                     for info in z.infolist():
-                        nm = info.filename
-                        if info.is_dir() or nm.startswith("/") or ".." in Path(nm).parts:
+                        nm = _zip_name(info).replace("\\", "/")
+                        parts = Path(nm).parts
+                        if info.is_dir() or nm.startswith("/") or ".." in parts or not parts \
+                                or re.match(r"^[A-Za-z]:", nm):
                             continue
-                        z.extract(info, dest)
+                        q = dest.joinpath(*(re.sub(r'[<>:"|?*\x00-\x1f]', "_", x).rstrip(" .") or "_"
+                                             for x in parts))
+                        q.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            with z.open(info) as src, open(q, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                        except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, OSError):
+                            q.unlink(missing_ok=True)      # mục hỏng / có mật khẩu: bỏ qua, giữ các file khác
                 for q in sorted(dest.rglob("*")):
                     if q.is_file() and "__MACOSX" not in q.parts and not q.name.startswith("."):
                         add(q, depth + 1)
@@ -67,6 +77,24 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
             seen.add(rp)
             uniq.append(p)
     return uniq
+
+
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    """Tên file trong zip; zip tạo trên Windows Trung/Nhật/Việt không bật cờ UTF-8 nên Python đọc
+    nhầm thành cp437 ("╢е▓у.gbr") -> thử giải mã lại UTF-8, GBK, Shift-JIS."""
+    nm = info.filename
+    if info.flag_bits & 0x800 or nm.isascii():
+        return nm
+    try:
+        raw = nm.encode("cp437")
+    except UnicodeEncodeError:
+        return nm
+    for enc in ("utf-8", "gbk", "shift_jis", "cp1258"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return nm
 
 
 def _unique_name(base: Path, stem: str) -> str:

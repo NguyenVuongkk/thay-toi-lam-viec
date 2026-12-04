@@ -595,6 +595,8 @@ def _nc_guess(p: Path, text: str) -> Guess:
     if ext in ROUT_EXT or toks & {"rout", "route", "routing", "mill", "milling", "fraes"} and \
             not toks & {"drill", "drl", "holes", "hole"}:
         return Guess("rout", 80, "nc")
+    if re.search(r"^\s*M15\b", text[:200000], re.M) and classify_name(p.stem).role == "outline":
+        return Guess("rout", 75, "nc")       # file phay viền (outline.drl) dạng Excellon
     pl = name_plated(p.stem)
     if pl is not None:
         return Guess("drill_pth" if pl else "drill_npth", 80, "nc")
@@ -626,10 +628,24 @@ _PNP_WORDS = {"pos", "pnp", "pick", "place", "pickplace", "centroid", "xy", "xyd
 _BOM_WORDS = {"bom", "bill", "materials", "partlist", "partslist", "parts", "material"}
 
 
+_MNT_ROW = re.compile(r"^\s*[A-Za-z][\w+\-]*\d\S*\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?(?:\s|$)")
+
+
+def _mnt_like(text: str) -> bool:
+    """PnP không tiêu đề kiểu Eagle mountsmd (PnP_board_front.txt): 'C1 10.00 20.00 90 100n C0603'."""
+    lines = [l for l in text[:20000].splitlines() if l.strip() and not l.lstrip().startswith(("#", ";", "*"))]
+    if len(lines) < 1:
+        return False
+    hit = sum(1 for l in lines[:200] if _MNT_ROW.match(l))
+    return hit >= min(2, len(lines)) and hit >= 0.8 * min(len(lines), 200)
+
+
 def _table_or_doc(p: Path, text: str) -> Optional[Guess]:
     ext = p.suffix.lower()
     toks = set(_tokens(p.stem))
     j = "".join(_tokens(p.stem))
+    if re.search(r"(?i)pnp", p.stem):
+        toks.add("pnp")
     if ext in TABLE_EXT:
         try:
             if ext in (".pos", ".mnt", ".mnb") or looks_like_pnp(p):
@@ -638,6 +654,8 @@ def _table_or_doc(p: Path, text: str) -> Optional[Guess]:
                 return Guess("bom", 80, "table")
         except Exception:  # noqa: BLE001
             pass
+        if ext in (".txt", ".csv", ".tsv", ".dat", "", ".xy", ".cpl", ".pnp", ".tab", ".lst") and _mnt_like(text):
+            return Guess("pnp", 60 if toks & _PNP_WORDS else 45, "table")
     if "readme" in j or toks & _DOC_WORDS and ext in (".txt", ".md", "", ".csv", ".log", ".rtf"):
         return Guess("doc", 50, "doc")
     if ext in TABLE_EXT and ext not in (".txt", ".dat", ""):

@@ -186,6 +186,35 @@ def test_collect_and_identify(sample, tmp_path):
         "demo-NPTH.drl": "drill_npth", "demo-all-pos.csv": "pnp", "demo-BOM.csv": "bom"}
 
 
+def test_collect_zip_gbk_names_and_bad_member(tmp_path):
+    """Zip tạo trên Windows tiếng Trung (tên GBK, không cờ UTF-8) + 1 mục hỏng: vẫn lấy được tên đúng."""
+    import zipfile
+    zp = tmp_path / "cn.zip"
+    g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
+    names = ("顶层.gbr", "底层丝印.gbr", "Gerber/外形.gbr")
+    raw = [n.encode("gbk") for n in names]
+    ph = [b"%c" % (65 + i) * len(r) for i, r in enumerate(raw)]       # tên giữ chỗ ASCII cùng độ dài
+    with zipfile.ZipFile(zp, "w") as z:
+        for x in ph:
+            z.writestr(x.decode(), g)
+        z.writestr("ok.GTL", g)
+    data = zp.read_bytes()
+    for r, x in zip(raw, ph):                       # ghi byte GBK thô, không cờ UTF-8 (như WinRAR bản Trung)
+        data = data.replace(x, r)
+    zp.write_bytes(data)
+    files = collect_files([zp], tmp_path / "work")
+    names = sorted(p.name for p in files)
+    assert names == sorted(["顶层.gbr", "底层丝印.gbr", "外形.gbr", "ok.GTL"])
+    # mục hỏng (CRC sai) bị bỏ qua, các file khác vẫn giải nén
+    data = bytearray(zp.read_bytes())
+    i = data.find(g.encode()) + 5
+    data[i] ^= 0xFF
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(bytes(data))
+    files = collect_files([bad], tmp_path / "work2")
+    assert len(files) == 3 and all(p.suffix != ".zip" for p in files)
+
+
 def test_identify_by_extension_and_x2(tmp_path):
     g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
     names = {"board.GKO": "outline", "board.GTL": "top_copper", "board.GBP": "bottom_paste",

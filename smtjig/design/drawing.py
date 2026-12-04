@@ -201,8 +201,12 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
         ax.plot([0], [0], marker="+", ms=12, color="#c0392b", mew=1.2, zorder=10)
         ax.text(1.5, -1.5, "G54 (0,0)", fontsize=6.5, color="#c0392b", va="top", zorder=10)
     ax.set_aspect("equal")
-    ax.set_xlim(-0.12 * sx, sx * 1.04)
-    ax.set_ylim(-0.12 * sy, sy * 1.06)
+    if detail:   # chừa chỗ ghi kích thước
+        ax.set_xlim(-0.12 * sx, sx * 1.04)
+        ax.set_ylim(-0.12 * sy, sy * 1.06)
+    else:        # tổng quan: sát biên phôi, không chừa trống
+        ax.set_xlim(-0.01 * sx, sx * 1.01)
+        ax.set_ylim(-0.01 * sy, sy * 1.01)
     ax.axis("off")
 
 
@@ -350,16 +354,19 @@ def _notes_box(fig, rect, notes: list[str]) -> None:
     axn.set_ylim(0, 1)
     warns = [n for n in notes if n.startswith(("CẢNH BÁO", "LỖI"))]
     n_warn = len(warns)
+    fw, fh = fig.get_size_inches()
+    fs = 6.6
+    chars = max(30, int(rect[2] * fw * 72 * 0.94 / (fs * 0.56)))     # số ký tự / dòng theo bề rộng khung
+    lh = fs * 1.45 / 72 / (rect[3] * fh)                              # chiều cao 1 dòng (đơn vị khung)
     axn.text(0.03, 0.97, f"GHI CHÚ / CẢNH BÁO ({len(notes)} mục, {n_warn} cảnh báo)", fontsize=8.5,
              weight="bold", color=WARN_C if n_warn else INK, va="top")
     order = warns + [n for n in notes if n not in warns]
     lines = []
     for n in order:
         warn = n.startswith(("CẢNH BÁO", "LỖI"))
-        lines += [(ln, warn) for ln in textwrap.wrap("• " + n, 62, subsequent_indent="  ")]
-    lh = 0.062
-    max_lines = int(0.80 / lh)
-    yy = 0.87
+        lines += [(ln, warn) for ln in textwrap.wrap("• " + n, chars, subsequent_indent="  ")]
+    yy = 0.97 - 2.2 * lh
+    max_lines = int((yy - 0.06) / lh)
     for ln, warn in lines[:max_lines]:
         axn.text(0.03, yy, ln, fontsize=6.6, color=WARN_C if warn else INK, va="top", clip_on=True)
         yy -= lh
@@ -404,73 +411,133 @@ def _company(db) -> str:
 
 
 # ================================================================ trang
-def _overview_page(design: JigDesign, board, company, n_pages):
-    fig = plt.figure(figsize=A3)
-    _frame(fig)
-    jt = JIG_TYPES.get(design.jig_type, design.jig_type)
-    qty = int(design.params.get("quantity", 1))
-    fig.text(0.03, 0.955, f"TỔNG QUAN BỘ JIG — {jt.upper()}", fontsize=17, weight="bold", color=INK, va="top")
-    fig.text(0.03, 0.925, f"Mã đơn {design.order_code}   ·   Bảng mạch {design.board_name or '—'} "
-             f"({fmt(design.board_w)} × {fmt(design.board_h)} mm)   ·   Số bộ: {qty}   ·   "
-             f"Lắp ráp ước tính {fmt(design.assembly_minutes)} phút/bộ", fontsize=10, color="#55606b", va="top")
-
-    cnc = [p for p in design.parts if p.make == "cnc"]
-    n = max(1, len(cnc))
-    w = 0.95 / n
-    for i, p in enumerate(cnc):
-        ax = fig.add_axes([0.03 + i * w, 0.35, w - 0.01, 0.51])   # hình lớn nhất có thể
-        _draw_part(ax, p, design, board, detail=False)
-        ax.set_title(f"{p.part_no} — {p.name}\n{p.material} dày {fmt(p.thickness)} · "
-                     f"phôi {fmt(p.stock_x)}×{fmt(p.stock_y)}", fontsize=9, color=INK)
-
-    # BOM
-    ax = fig.add_axes([0.03, 0.04, 0.47, 0.28])
-    ax.axis("off")
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
+def _bom_rows(design: JigDesign, qty: int) -> list[tuple]:
     rows = []
     for p in design.parts:
         kind = {"cnc": "Gia công CNC", "lathe": "Tiện", "purchase": "Mua"}.get(p.make, p.make)
         spec = f"{p.material} {fmt(p.stock_x)}×{fmt(p.stock_y)}×{fmt(p.thickness)}" if p.make == "cnc" \
             else p.notes.split(":", 1)[-1].strip()
-        rows.append((p.part_no, _cut(p.name, 22), _cut(spec, 44), fmt(p.qty), fmt(p.qty * qty), kind))
+        rows.append((p.part_no, p.name, spec, fmt(p.qty), fmt(p.qty * qty), kind))
     for it in design.purchased:
         cat = "Phôi" if it.category == "raw_plate" else "Mua"
-        rows.append((it.code, _cut(it.name, 22), _cut(it.spec, 44), fmt(it.qty), fmt(round(it.qty * qty, 1)),
-                     f"{cat} ({it.unit})"))
-    cols = [("Mã", 0.0), ("Tên", 0.17), ("Quy cách / vật liệu", 0.37), ("SL/bộ", 0.76), ("Tổng", 0.82),
-            ("Loại", 0.88)]
-    ax.text(0, 1.0, "BẢNG VẬT TƯ (BOM)", fontsize=11, weight="bold", color=INK, va="bottom")
-    max_rows = 14
-    rh = min(0.06, 0.93 / (min(len(rows), max_rows) + 1))
-    y = 0.97
+        rows.append((it.code, it.name, it.spec, fmt(it.qty), fmt(round(it.qty * qty, 1)), f"{cat} ({it.unit})"))
+    return rows
+
+
+def _bom_table(fig, rect, rows: list[tuple], narrow: bool) -> None:
+    """Bảng vật tư; `narrow` = cột hẹp bên phải (bỏ bớt cột, chữ nhỏ)."""
+    ax = fig.add_axes(rect)
+    ax.axis("off")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    if narrow:
+        cols = [("Mã", 0.0, 0), ("Quy cách", 0.36, 2), ("SL/bộ", 0.86, 3)]
+        cut = {0: 20, 2: 26}
+    else:
+        cols = [("Mã", 0.0, 0), ("Tên", 0.17, 1), ("Quy cách / vật liệu", 0.37, 2), ("SL/bộ", 0.76, 3),
+                ("Tổng", 0.82, 4), ("Loại", 0.88, 5)]
+        cut = {1: 22, 2: 44}
+    fh_in = rect[3] * fig.get_size_inches()[1]
+    head = 0.22 / fh_in                         # chỗ cho tiêu đề bảng (~0.22 inch)
+    ax.text(0, 1.0, "BẢNG VẬT TƯ (BOM)", fontsize=9.5, weight="bold", color=INK, va="top")
+    max_rows = 12
+    rh = min(0.25 / fh_in, (1 - head) / (min(len(rows), max_rows) + 1.3))
+    y = 1 - head
     ax.add_patch(Rectangle((0, y - rh), 1, rh, fc="#1f2a36", ec="none"))
-    for name, x in cols:
-        ax.text(x + 0.005, y - rh / 2, name, fontsize=8, color="white", va="center", weight="bold")
+    for name, x, _i in cols:
+        ax.text(x + 0.008, y - rh / 2, name, fontsize=7.5, color="white", va="center", weight="bold")
     y -= rh
-    fs = 7.5 if len(rows) < 20 else 6.8
     for i, r in enumerate(rows[:max_rows]):
         if i % 2 == 0:
             ax.add_patch(Rectangle((0, y - rh), 1, rh, fc="#eef2f6", ec="none"))
-        for (name, x), v in zip(cols, r):
-            ax.text(x + 0.005, y - rh / 2, v, fontsize=fs, color=INK, va="center", clip_on=True)
+        for name, x, idx in cols:
+            v = r[idx]
+            ax.text(x + 0.008, y - rh / 2, _cut(v, cut[idx]) if idx in cut else v, fontsize=7, color=INK,
+                    va="center", clip_on=True)
         y -= rh
     if len(rows) > max_rows:
-        ax.text(0, y - 0.02, f"… còn {len(rows) - max_rows} dòng (xem dữ liệu thiết kế)", fontsize=7.5,
-                color="#55606b", va="top")
+        ax.text(0, y - 0.01, f"… còn {len(rows) - max_rows} dòng", fontsize=7, color="#55606b", va="top")
     ax.plot([0, 1], [y, y], color=INK, lw=0.6)
 
-    # ghi chú: khung nhỏ (ưu tiên CẢNH BÁO); bản đầy đủ ở trang cuối
-    _notes_box(fig, [0.52, 0.04, 0.22, 0.28], design.notes)
 
-    _title_block(fig, [0.76, 0.04, 0.22, 0.28], [
-        ("Mã đơn", design.order_code),
-        ("Loại jig", jt),
-        ("Bảng mạch", design.board_name or "—"),
-        ("Số bộ", str(qty)),
-        ("Chi tiết / vật tư", f"{len(design.parts)} chi tiết · {len(design.purchased)} vật tư mua"),
-        ("Ngày", date.today().strftime("%d/%m/%Y")),
-    ], company, f"Trang 1/{n_pages}")
+def _overview_page(design: JigDesign, board, company, n_pages):
+    """Trang tổng quan: hình chi tiết TO NHẤT có thể; BOM/ghi chú/khung tên dồn vào cột phải hoặc dải dưới
+    — tự chọn bố cục cho hình lớn hơn theo tỉ lệ dài/rộng của chi tiết."""
+    fig = plt.figure(figsize=A3)
+    _frame(fig)
+    jt = JIG_TYPES.get(design.jig_type, design.jig_type)
+    qty = int(design.params.get("quantity", 1))
+    fig.text(0.025, 0.968, f"TỔNG QUAN BỘ JIG — {jt.upper()}", fontsize=15, weight="bold", color=INK, va="top")
+    fig.text(0.025, 0.943, f"Mã đơn {design.order_code}   ·   Bảng mạch {design.board_name or '—'} "
+             f"({fmt(design.board_w)} × {fmt(design.board_h)} mm)   ·   Số bộ: {qty}   ·   "
+             f"Lắp ráp ước tính {fmt(design.assembly_minutes)} phút/bộ", fontsize=9, color="#55606b", va="top")
+
+    cnc = [p for p in design.parts if p.make == "cnc"] or design.parts[:1]
+    n = max(1, len(cnc))
+    W, H = A3
+    top = 0.925                                   # dưới tiêu đề
+    title_h = 0.025                               # chỗ cho tên chi tiết trên mỗi hình
+    layouts = {"side": (0.022, 0.03, 0.745, top - 0.03),     # hình bên trái, cột phải
+               "strip": (0.022, 0.25, 0.956, top - 0.25)}    # hình phía trên, dải dưới
+
+    def place(rect, stacked):
+        """Vị trí từng hình + tỉ lệ in (inch/mm). stacked = xếp các chi tiết chồng theo chiều dọc."""
+        x0, y0, aw, ah = rect
+        gap = 0.012
+        if stacked:
+            hs = [p.stock_y * 1.02 for p in cnc]
+            k = min(aw * W / max(p.stock_x * 1.02 for p in cnc),
+                    (ah - n * title_h - gap * (n - 1)) * H / sum(hs))
+            out, y = [], y0 + ah
+            for p, hmm in zip(cnc, hs):
+                h = hmm * k / H + title_h
+                out.append([x0, y - h, aw, h - title_h])
+                y -= h + gap
+            return k, out
+        ws = [p.stock_x * 1.02 for p in cnc]
+        k = min((aw - gap * (n - 1)) * W / sum(ws), (ah - title_h) * H / max(p.stock_y * 1.02 for p in cnc))
+        out, x = [], x0
+        for p, wmm in zip(cnc, ws):
+            w = wmm * k / W
+            h = p.stock_y * 1.02 * k / H
+            out.append([x, y0 + ah - title_h - h, w, h])     # bám sát mép trên
+            x += w + gap
+        # căn giữa theo chiều ngang phần còn thừa
+        extra = (x0 + aw) - (x - gap)
+        return k, [[r[0] + extra / 2, r[1], r[2], r[3]] for r in out]
+
+    best = max(((place(layouts[lay], st), lay) for lay in layouts for st in ((False, True) if n > 1 else (False,))),
+               key=lambda t: t[0][0])
+    (_, rects), lay = best
+    use_side = lay == "side"
+    for p, r in zip(cnc, rects):
+        ax = fig.add_axes(r)
+        _draw_part(ax, p, design, board, detail=False)
+        ax.set_title(f"{p.part_no} — {p.name} · {p.material} dày {fmt(p.thickness)} · "
+                     f"phôi {fmt(p.stock_x)}×{fmt(p.stock_y)}", fontsize=8.5, color=INK, pad=3)
+
+    rows = _bom_rows(design, qty)
+    tb = [("Mã đơn", design.order_code), ("Loại jig", jt), ("Bảng mạch", design.board_name or "—"),
+          ("Số bộ", str(qty)),
+          ("Chi tiết / vật tư", f"{len(design.parts)} chi tiết · {len(design.purchased)} vật tư"),
+          ("Ngày", date.today().strftime("%d/%m/%Y"))]
+    bottom = min(r[1] for r in rects) - 0.012          # mép dưới của cụm hình
+    bom_need = 0.04 + 0.021 * (min(len(rows), 12) + 1)
+    if use_side:
+        cx, cw = 0.775, 0.205
+        if bottom - 0.03 >= min(bom_need, 0.12):         # còn trống dưới hình: đặt BOM vào đó
+            _bom_table(fig, [0.022, 0.03, 0.745, bottom - 0.03], rows, narrow=False)
+            _notes_box(fig, [cx, 0.29, cw, top - 0.29], design.notes)
+        else:
+            bom_h = min(0.40, bom_need)                    # bảng co theo số dòng
+            _bom_table(fig, [cx, top - bom_h, cw, bom_h], rows, narrow=True)
+            _notes_box(fig, [cx, 0.29, cw, top - bom_h - 0.30], design.notes)
+        _title_block(fig, [cx, 0.03, cw, 0.24], tb, company, f"Trang 1/{n_pages}")
+    else:
+        hb = max(0.20, bottom - 0.03)                      # dải dưới giãn theo chỗ trống còn lại
+        _bom_table(fig, [0.022, 0.03, 0.43, hb], rows, narrow=False)
+        _notes_box(fig, [0.465, 0.03, 0.29, hb], design.notes)
+        _title_block(fig, [0.765, 0.03, 0.213, hb], tb, company, f"Trang 1/{n_pages}")
     return fig
 
 
@@ -484,7 +551,7 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
              f"{fmt(round(_bounds(part.outline)[3] - _bounds(part.outline)[1], 2))} mm · Phôi "
              f"{fmt(part.stock_x)} × {fmt(part.stock_y)} mm · Hình chiếu bằng nhìn từ mặt TOP (Z0 = mặt trên phôi)",
              fontsize=9.5, color="#55606b", va="top")
-    ax = fig.add_axes([0.03, 0.25, 0.68, 0.66])
+    ax = fig.add_axes([0.02, 0.21, 0.72, 0.71])
     _draw_part(ax, part, design, board, detail=True)
     x0, y0, x1, y1 = _bounds(part.outline)
     sx, sy = part.stock_x, part.stock_y
@@ -509,14 +576,14 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
         y_cut = (by0 + by1) / 2
     else:
         y_cut = (y0 + y1) / 2
-    axs = fig.add_axes([0.03, 0.05, 0.68, 0.16])
+    axs = fig.add_axes([0.02, 0.04, 0.72, 0.14])
     _section(axs, part, y_cut)
     ax.apply_aspect()
     pos = ax.get_position()
-    axs.set_position([pos.x0, 0.05, pos.width, 0.16])   # cùng tỉ lệ X với hình chiếu bằng
+    axs.set_position([pos.x0, 0.04, pos.width, 0.14])   # cùng tỉ lệ X với hình chiếu bằng
 
     # chú thích
-    axl = fig.add_axes([0.73, 0.40, 0.25, 0.52])
+    axl = fig.add_axes([0.755, 0.40, 0.225, 0.52])
     axl.axis("off")
     axl.set_xlim(0, 1)
     axl.set_ylim(0, 1)
@@ -556,7 +623,7 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
             axl.text(0, y, ln, fontsize=7.5, color=INK, va="top")
             y -= 0.035
     qty = int(design.params.get("quantity", 1))
-    _title_block(fig, [0.73, 0.04, 0.25, 0.33], [
+    _title_block(fig, [0.755, 0.03, 0.225, 0.33], [
         ("Mã đơn", design.order_code),
         ("Mã chi tiết", part.part_no),
         ("Tên chi tiết", part.name),

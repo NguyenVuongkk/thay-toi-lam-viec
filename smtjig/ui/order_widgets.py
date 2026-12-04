@@ -4,8 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 
@@ -399,6 +399,101 @@ class BoardView(QWidget):
         self.ax.set_xlim(min(xs) - m, max(xs) + m)
         self.ax.set_ylim(min(ys) - m, max(ys) + m)
         self.canvas.draw_idle()
+
+
+class JigParamSketch(QWidget):
+    """Hình mặt cắt minh họa (không theo tỉ lệ) giải thích các tham số thiết kế bằng ký hiệu A, B, C...
+
+    `set_active(key)` tô đỏ kích thước của tham số đang được nhập."""
+
+    W, H = 420.0, 215.0   # hệ tọa độ logic, tự co giãn theo khung
+
+    # key -> (ký hiệu, kiểu, toạ độ): "h" = kích thước ngang (x1, x2, y), "v" = dọc (y1, y2, x)
+    DIMS = {
+        "stock_allowance": ("H", "h", (14, 38, 186)),
+        "thickness": ("A", "v", (64, 152, 62)),
+        "margin_x": ("B", "h", (296, 384, 32)),
+        "board_clearance": ("D", "h", (296, 304, 52)),
+        "comp_clearance_xy": ("E", "h", (230, 240, 120)),
+        "comp_clearance_z": ("F", "v", (96, 106, 262)),
+        "min_floor": ("G", "v", (106, 152, 210)),
+    }
+    ALIAS = {"margin_y": "margin_x", "comp_unsure_extra_z": "comp_clearance_z"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.active: Optional[str] = None
+        self.setMinimumHeight(170)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(200)
+        self.setToolTip("Mặt cắt ngang jig (minh họa, không theo tỉ lệ). Bấm vào một ô tham số: "
+                        "kích thước tương ứng sáng đỏ trên hình.")
+
+    def set_active(self, key: Optional[str]) -> None:
+        self.active = self.ALIAS.get(key or "", key)
+        self.update()
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt API
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("white"))
+        k = min(self.width() / self.W, self.height() / self.H)
+        p.translate((self.width() - self.W * k) / 2, (self.height() - self.H * k) / 2)
+        p.scale(k, k)
+        thin = QPen(QColor("#374151"), 1.0)
+        # phôi thô (nét đứt)
+        p.setPen(QPen(QColor("#9ca3af"), 1.0, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRectF(14, 46, 394, 124))
+        # tấm jig + hốc đặt bảng mạch + hốc tránh linh kiện (vẽ phần vật liệu còn lại)
+        p.setPen(thin)
+        p.setBrush(QColor("#d6c7a1"))
+        plate = [(38, 64), (116, 64), (116, 74), (180, 74), (180, 106), (240, 106), (240, 74), (304, 74),
+                 (304, 64), (384, 64), (384, 152), (38, 152)]
+        p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in plate]))
+        # bảng mạch
+        p.setBrush(QColor("#16a34a"))
+        p.drawRect(QRectF(124, 62, 172, 10))
+        # linh kiện mặt dưới (thò vào hốc tránh) + linh kiện mặt trên
+        p.setBrush(QColor("#1f2937"))
+        p.drawRect(QRectF(190, 72, 40, 24))
+        p.drawRect(QRectF(150, 50, 22, 12))
+        # chữ chú thích
+        f = QFont(self.font())
+        f.setPointSizeF(7.5)
+        p.setFont(f)
+        p.setPen(QColor("#6b7280"))
+        p.drawText(QPointF(126, 58), "Bảng mạch")
+        p.drawText(QPointF(244, 102), "Linh kiện")
+        p.drawText(QPointF(300, 146), "Tấm jig")
+        p.drawText(QPointF(306, 182), "Phôi thô (nét đứt)")
+        p.drawText(QPointF(14, 208), "Mặt cắt ngang — minh họa, không theo tỉ lệ")
+        # đường kích thước
+        for key, (letter, kind, (a, b, c)) in self.DIMS.items():
+            on = key == self.active
+            col = QColor("#dc2626") if on else QColor("#2563eb")
+            p.setPen(QPen(col, 2.0 if on else 1.0))
+            fb = QFont(self.font())
+            fb.setPointSizeF(10 if on else 8.5)
+            fb.setBold(True)
+            p.setFont(fb)
+            t = 3.0
+            if kind == "h":
+                p.drawLine(QPointF(a, c), QPointF(b, c))
+                for x, d in ((a, 1), (b, -1)):
+                    p.drawLine(QPointF(x, c - 5), QPointF(x, c + 5))
+                    p.drawLine(QPointF(x, c), QPointF(x + d * t, c - t))
+                    p.drawLine(QPointF(x, c), QPointF(x + d * t, c + t))
+                label = letter + ("  (C theo Y)" if letter == "B" else "")
+                p.drawText(QPointF((a + b) / 2 - 4, c - 5), label)
+            else:
+                p.drawLine(QPointF(c, a), QPointF(c, b))
+                for y, d in ((a, 1), (b, -1)):
+                    p.drawLine(QPointF(c - 5, y), QPointF(c + 5, y))
+                    p.drawLine(QPointF(c, y), QPointF(c - t, y + d * t))
+                    p.drawLine(QPointF(c, y), QPointF(c + t, y + d * t))
+                p.drawText(QPointF(c + 5, (a + b) / 2 + 4), letter)
+        p.end()
 
 
 class TaskRunner:

@@ -49,6 +49,8 @@ _QS = 8   # số đoạn cho 1/4 cung tròn khi buffer
 # ================================================================ hình học
 
 UNSURE_SOURCES = ("estimated", "tentative")  # nguồn kích thước chưa tin cậy
+# Jig SMT: không yêu cầu tấm thép đè (steel_cover) thì chỉ có tấm chính — không chốt/kẹp/nam châm/vít/keo
+SMT_PLATE_ONLY_TYPES = ("wave_pallet", "reflow_carrier", "print_support")
 
 
 def _polys(geom) -> list[SPoly]:
@@ -190,6 +192,7 @@ class _Builder:
         self.quantity = max(1, int(quantity))
         self.db = db
         self.r = get_rules(jig_type, params)
+        self.plate_only = jig_type in SMT_PLATE_ONLY_TYPES and not self.r.get("steel_cover")
         self.notes: list[str] = []
         self.parts: list[JigPart] = []
         self.purchased: list[PurchasedItem] = []
@@ -244,6 +247,8 @@ class _Builder:
 
     def buy(self, code: str, name: str, category: str, spec: str, qty: float,
             unit: str = "cái", material: str = "") -> None:
+        if self.plate_only and category != "raw_plate":
+            return   # jig SMT không có tấm thép: không mua chi tiết phụ
         for it in self.purchased:
             if it.code == code and it.spec == spec:
                 it.qty += qty
@@ -452,6 +457,10 @@ class _Builder:
     def add_locating_pins(self, part: JigPart, floor_depth: float, protrusion: float | None = None) -> list[SPoly]:
         """Lỗ chốt H7 tại lỗ định vị; trả về vùng chiếm chỗ để kiểm tra va chạm."""
         r = self.r
+        if self.plate_only:
+            self.note("Không yêu cầu tấm thép: jig chỉ gồm tấm chính, bảng mạch định vị bằng hốc ôm "
+                      "(không chốt, kẹp, nam châm, vít).")
+            return []
         prot = r["pin_protrusion"] if protrusion is None else protrusion
         occupied = []
         for h in self.locating:
@@ -724,7 +733,7 @@ class _Builder:
         occupied += self.add_locating_pins(part, seat_d)
         part.features += self.finger_notch_features(seat_d, avoid=unary_union(occupied) if occupied else None)
         occupied += [SPoly(f.polygon) for f in pocket_feats]
-        if r.get("holddown") == "clip" and r.get("clip_count", 0) > 0:
+        if not self.plate_only and r.get("holddown") == "clip" and r.get("clip_count", 0) > 0:
             self._clips(part, int(r["clip_count"]), 6.0, occupied)
 
         # tay cầm: rãnh thủng ở đầu/đuôi pallet
@@ -775,7 +784,9 @@ class _Builder:
         occupied += [SPoly(f.polygon) for f in part.features if f.kind == "pocket" and "móc tay" in f.note]
 
         # giữ PCB
-        if r.get("holddown") == "magnet":
+        if self.plate_only:
+            pass
+        elif r.get("holddown") == "magnet":
             md, mh = r["magnet_d"], r["magnet_h"]
             off = 7.0
             corners = [(self.bx0 - off, self.by0 + self.bh * 0.25), (self.bx0 - off, self.by0 + self.bh * 0.75),

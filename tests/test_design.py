@@ -68,7 +68,7 @@ def board():
 def test_generate_each_type(board, jig_type):
     from smtjig.design.generator import generate_design
     d = generate_design(board, jig_type, "DH-2612-001", quantity=3,
-                        params={"top_plate": True} if jig_type == "assembly_jig" else None)
+                        params={"top_plate": True} if jig_type == "assembly_jig" else {"steel_cover": True})
     assert d.params["quantity"] == 3
     cnc = [p for p in d.parts if p.make == "cnc"]
     assert cnc, "phải có ít nhất 1 chi tiết CNC"
@@ -106,7 +106,7 @@ def test_generate_each_type(board, jig_type):
 
 def test_wave_pallet_specifics(board):
     from smtjig.design.generator import generate_design
-    d = generate_design(board, "wave_pallet", "DH-W")
+    d = generate_design(board, "wave_pallet", "DH-W", params={"steel_cover": True})
     p = d.parts[0]
     assert p.material == "Durostone" and p.thickness == 8
     kinds = {f.kind for f in p.features}
@@ -184,3 +184,13 @@ def test_render_and_dxf(board, tmp_path, db):
             layers = {l.dxf.name for l in doc.layers}
             assert "OUTLINE" in layers
             assert len(doc.modelspace()) > 3
+
+
+@pytest.mark.parametrize("jig_type", ["wave_pallet", "reflow_carrier", "print_support"])
+def test_smt_plate_only_without_steel_cover(board, jig_type):
+    """Jig SMT không yêu cầu tấm thép: chỉ có tấm chính, vật tư mua chỉ là phôi tấm."""
+    from smtjig.design.generator import generate_design
+    d = generate_design(board, jig_type, "DH-P")
+    assert len(d.parts) == 1 and d.parts[0].make == "cnc"
+    assert {it.category for it in d.purchased} == {"raw_plate"}
+    assert not [f for f in d.parts[0].features if f.tolerance == "H7"]

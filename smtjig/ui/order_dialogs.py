@@ -19,7 +19,7 @@ from .. import workflow as W
 from ..db import Database
 from ..models import JIG_TYPES, ORDER_STATUSES, FILE_KINDS, BoardData, JigDesign
 from .common import DataTable, busy, error_box, fmt_dt, fmt_minutes, money
-from .order_widgets import BoardView, ImageViewer, StepBar, TaskRunner, hint, kpi, make_table
+from .order_widgets import BoardView, ImageViewer, JigParamSketch, StepBar, TaskRunner, hint, kpi, make_table
 from .style import set_kind
 
 TAB_INFO, TAB_BOARD, TAB_DESIGN, TAB_QUOTE, TAB_RELEASE, TAB_DELIVERY = range(6)
@@ -642,17 +642,35 @@ class OrderDialog(QDialog, TaskRunner):
 
     changed = Signal(int)
 
-    PARAM_FIELDS = [
-        ("thickness", "Chiều dày tấm jig (mm)", 0, 100, 0.5),
-        ("margin_x", "Lề quanh bảng mạch theo X (mm)", 0, 200, 1),
-        ("margin_y", "Lề quanh bảng mạch theo Y (mm)", 0, 200, 1),
-        ("board_clearance", "Khe hở hốc ôm bảng mạch (mm/cạnh)", 0, 3, 0.05),
-        ("comp_clearance_xy", "Khe hở quanh thân linh kiện XY (mm)", 0, 5, 0.05),
-        ("comp_clearance_z", "Khe hở chiều cao linh kiện (mm)", 0, 5, 0.1),
-        ("comp_unsure_extra_z", "Cộng thêm cao cho linh kiện chưa chắc (mm)", 0, 10, 0.5),
-        ("min_floor", "Đáy còn lại tối thiểu (mm)", 0, 10, 0.1),
-        ("stock_allowance", "Lề phôi thô mỗi cạnh (mm)", 0, 30, 0.5),
+    # (key, ký hiệu trên hình, tên, giải thích ngắn, min, max, bước)
+    PARAM_GROUPS = [
+        ("Kích thước tấm jig", [
+            ("thickness", "A", "Chiều dày tấm jig",
+             "Độ dày tấm phôi. Để «Tự động» thì phần mềm tự chọn theo linh kiện cao nhất.", 0, 100, 0.5),
+            ("margin_x", "B", "Lề từ mép bảng mạch ra mép jig — theo X",
+             "Theo chiều dài bảng mạch. Pallet hàn sóng: đủ chỗ tay cầm / chắn sóng.", 0, 200, 1),
+            ("margin_y", "C", "Lề từ mép bảng mạch ra mép jig — theo Y",
+             "Theo chiều rộng bảng mạch. Pallet: đủ phần mép tì lên ray băng tải.", 0, 200, 1),
+            ("stock_allowance", "H", "Phôi thô lớn hơn chi tiết (mỗi cạnh)",
+             "Dư để kẹp trên máy CNC và phay biên. Ảnh hưởng giá phôi. Thường 3–5.", 0, 30, 0.5),
+        ]),
+        ("Hốc đặt bảng mạch", [
+            ("board_clearance", "D", "Khe hở bảng mạch trong hốc (mỗi bên)",
+             "Nhỏ quá khó đặt bảng, lớn quá bảng bị xê dịch. Thường 0.1–0.2.", 0, 3, 0.05),
+        ]),
+        ("Hốc tránh linh kiện", [
+            ("comp_clearance_xy", "E", "Khe hở quanh thân linh kiện (mỗi bên)",
+             "Hốc rộng hơn thân linh kiện bấy nhiêu mỗi phía. Thường 0.5–1.", 0, 5, 0.05),
+            ("comp_clearance_z", "F", "Hốc sâu hơn chiều cao linh kiện",
+             "Để linh kiện không chạm đáy hốc. Thường 0.3–1.", 0, 5, 0.1),
+            ("comp_unsure_extra_z", "F+", "Sâu thêm khi chiều cao chưa chắc",
+             "Cộng thêm vào F cho linh kiện có chiều cao ước lượng / đánh dấu «Chưa chắc».", 0, 10, 0.5),
+            ("min_floor", "G", "Đáy hốc còn lại tối thiểu",
+             "Mỏng hơn mức này thì khoét thủng và có cảnh báo. Thường 1.5–2.", 0, 10, 0.1),
+        ]),
     ]
+    PARAM_FIELDS = [(k, n, lo, hi, st) for _, rows in PARAM_GROUPS for k, _l, n, _h, lo, hi, st in rows]
+
 
     def __init__(self, db: Database, order_id: int, parent=None, tab: Optional[int] = None,
                  import_paths: Optional[list[str]] = None, thickness: Optional[float] = None):
@@ -997,27 +1015,52 @@ class OrderDialog(QDialog, TaskRunner):
         w = QWidget()
         h = QHBoxLayout(w)
         left = QWidget()
-        left.setMaximumWidth(420)
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
-        lv.addWidget(hint("Chỉnh tham số nếu cần (để nguyên = theo quy tắc mặc định của loại jig), rồi bấm "
-                          "<b>Tạo thiết kế sơ bộ</b>. Mỗi lần tạo là một phiên bản mới."))
-        gp = QGroupBox("Tham số chính")
+        lv.setContentsMargins(0, 0, 6, 0)
+        lv.addWidget(hint("Giá trị đã điền sẵn theo loại jig — <b>thường không cần sửa</b>. Muốn chỉnh thì bấm vào "
+                          "ô: kích thước tương ứng sẽ <b style='color:#dc2626'>sáng đỏ</b> trên hình mặt cắt. "
+                          "Xong bấm <b>Tạo thiết kế sơ bộ</b>; mỗi lần tạo là một phiên bản mới."))
+        self.p_sketch = JigParamSketch()
+        lv.addWidget(self.p_sketch)
+        gp = QGroupBox("Tham số chính (đơn vị mm)")
         f = QFormLayout(gp)
+        f.setLabelAlignment(Qt.AlignLeft)
         self.p_mat = QComboBox()
         for r in self.db.q("SELECT name FROM materials ORDER BY category, name"):
             self.p_mat.addItem(r["name"])
-        f.addRow("Vật liệu", self.p_mat)
+        f.addRow("Vật liệu tấm jig", self.p_mat)
+        self.p_steel = QCheckBox("Khách yêu cầu tấm thép đè")
+        self.p_steel.setToolTip("Không tích: jig chỉ gồm TẤM CHÍNH (không chốt, kẹp, nam châm, vít, keo).\n"
+                                "Tích: thêm chốt định vị và cơ cấu giữ bảng mạch (nam châm / kẹp).")
+        steel_lb = QLabel("Chi tiết phụ<br><span style='color:#6b7280;font-size:11px'>Jig SMT (pallet, carrier, "
+                          "đỡ in): không tích = chỉ có tấm chính</span>")
+        steel_lb.setTextFormat(Qt.RichText)
+        steel_lb.setWordWrap(True)
+        f.addRow(steel_lb, self.p_steel)
         self.p_spins: dict[str, QDoubleSpinBox] = {}
-        for key, label, lo, hi, step in self.PARAM_FIELDS:
-            s = QDoubleSpinBox()
-            s.setRange(lo, hi)
-            s.setDecimals(2)
-            s.setSingleStep(step)
-            if key == "thickness":
-                s.setSpecialValueText("Tự động")
-            self.p_spins[key] = s
-            f.addRow(label, s)
+        for title, rows in self.PARAM_GROUPS:
+            sec = QLabel(title)
+            sec.setStyleSheet("font-weight:700;color:#1e3a8a;border-bottom:1px solid #c7d2fe;"
+                              "padding-top:6px;")
+            f.addRow(sec)
+            for key, letter, name, helptxt, lo, hi, step in rows:
+                s = QDoubleSpinBox()
+                s.setRange(lo, hi)
+                s.setDecimals(2)
+                s.setSingleStep(step)
+                s.setMinimumWidth(80)
+                if key == "thickness":
+                    s.setSpecialValueText("Tự động")
+                s.setToolTip(f"<b>{letter} — {name}</b><br>{helptxt}")
+                s.setProperty("pkey", key)
+                s.installEventFilter(self)
+                self.p_spins[key] = s
+                lb = QLabel(f"<b style='color:#2563eb'>{letter}</b>&nbsp; {name}<br>"
+                            f"<span style='color:#6b7280;font-size:11px'>{helptxt}</span>")
+                lb.setTextFormat(Qt.RichText)
+                lb.setWordWrap(True)
+                lb.setToolTip(s.toolTip())
+                f.addRow(lb, s)
         lv.addWidget(gp)
         ga = QGroupBox("Tham số nâng cao (JSON, tùy chọn)")
         gal = QVBoxLayout(ga)
@@ -1039,9 +1082,17 @@ class OrderDialog(QDialog, TaskRunner):
         self.t_versions = make_table([("version", "Phiên bản"), ("created_at", "Ngày tạo", fmt_dt),
                                      ("approved", "Duyệt"), ("comment", "Ý kiến")])
         self.t_versions.clicked.connect(lambda _: self._show_version(self.t_versions.selected_row()))
+        self.t_versions.setMinimumHeight(150)
         gvl.addWidget(self.t_versions)
         lv.addWidget(gv, 1)
-        h.addWidget(left)
+        left_scroll = QScrollArea()
+        left_scroll.setWidget(left)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(470)
+        left_scroll.setMaximumWidth(500)
+        h.addWidget(left_scroll)
 
         right = QSplitter(Qt.Vertical)
         top = QWidget()
@@ -1081,6 +1132,12 @@ class OrderDialog(QDialog, TaskRunner):
         self._shown_design: Optional[dict] = None
         return w
 
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802 - Qt API
+        # bấm vào ô tham số -> tô đỏ kích thước tương ứng trên hình mặt cắt
+        if ev.type() == ev.Type.FocusIn and obj.property("pkey"):
+            self.p_sketch.set_active(obj.property("pkey"))
+        return super().eventFilter(obj, ev)
+
     def _load_param_defaults(self) -> None:
         from ..design.rules import get_rules
         jt = self.o.get("jig_type") or "wave_pallet"
@@ -1094,6 +1151,7 @@ class OrderDialog(QDialog, TaskRunner):
             self.p_mat.addItem(mat)
             i = self.p_mat.findText(mat)
         self.p_mat.setCurrentIndex(max(0, i))
+        self.p_steel.setChecked(bool(r.get("steel_cover")))
         for k, s in self.p_spins.items():
             val = r.get(k)
             s.setValue(float(val) if isinstance(val, (int, float)) and val is not None else 0.0)
@@ -1105,6 +1163,8 @@ class OrderDialog(QDialog, TaskRunner):
         p: dict = {}
         if self.p_mat.currentText() and self.p_mat.currentText() != rules.get("material"):
             p["material"] = self.p_mat.currentText()
+        if self.p_steel.isChecked() != bool(rules.get("steel_cover")):
+            p["steel_cover"] = self.p_steel.isChecked()
         for k, s in self.p_spins.items():
             val = s.value()
             d = rules.get(k)

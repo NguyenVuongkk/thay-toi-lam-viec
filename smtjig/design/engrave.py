@@ -1,49 +1,98 @@
-"""Chữ khắc trên jig: chuyển chuỗi ký tự thành các đường viền (mm) để vẽ / xuất DXF / chạy dao CNC.
+"""Chữ khắc trên jig — FONT 1 NÉT (single-stroke): mỗi nét chữ là 1 đường chạy dao, không khắc viền.
 
-Dùng nét viền chữ của font DejaVu Sans Bold (có sẵn trong matplotlib) — khắc theo viền bằng dao vát/mũi
-khoan định tâm. Chữ khắc chỉ nên dùng ASCII in hoa (mã chi tiết, mã đơn).
+Lưới glyph: rộng 4, cao chữ hoa 6 (đơn vị lưới); chiều cao chữ thực = `height` mm.
+Hỗ trợ: A–Z, 0–9, dấu cách, - . / _ ( ) # : + (chữ thường tự đổi sang in hoa; ký tự khác bỏ qua).
 """
 from __future__ import annotations
 
-from functools import lru_cache
-
 ENGRAVE_MIN_HEIGHT = 4.5   # mm — chiều cao chữ khắc tối thiểu (yêu cầu xưởng)
 
-_FONT = None
+_CAP = 6.0      # chiều cao chữ hoa trên lưới
+_ADV = 5.2      # bước chữ (rộng 4 + khoảng cách 1.2)
+
+_O = [(1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0)]
+_P = [(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)]
+
+GLYPHS: dict[str, list[list[tuple[float, float]]]] = {
+    "A": [[(0, 0), (2, 6), (4, 0)], [(0.67, 2), (3.33, 2)]],
+    "B": [[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)], [(3, 3), (4, 2), (4, 1), (3, 0), (0, 0)]],
+    "C": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1)]],
+    "D": [[(0, 0), (0, 6), (2.5, 6), (4, 4.5), (4, 1.5), (2.5, 0), (0, 0)]],
+    "E": [[(4, 6), (0, 6), (0, 0), (4, 0)], [(0, 3), (3, 3)]],
+    "F": [[(4, 6), (0, 6), (0, 0)], [(0, 3), (3, 3)]],
+    "G": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1), (4, 3), (2.5, 3)]],
+    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
+    "I": [[(1, 6), (3, 6)], [(2, 6), (2, 0)], [(1, 0), (3, 0)]],
+    "J": [[(4, 6), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "K": [[(0, 0), (0, 6)], [(4, 6), (0, 2)], [(1.3, 3.3), (4, 0)]],
+    "L": [[(0, 6), (0, 0), (4, 0)]],
+    "M": [[(0, 0), (0, 6), (2, 3), (4, 6), (4, 0)]],
+    "N": [[(0, 0), (0, 6), (4, 0), (4, 6)]],
+    "O": [_O],
+    "P": [_P],
+    "Q": [_O, [(2.5, 1.5), (4, 0)]],
+    "R": [_P, [(2, 3), (4, 0)]],
+    "S": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 4), (1, 3), (3, 3), (4, 2), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "T": [[(0, 6), (4, 6)], [(2, 6), (2, 0)]],
+    "U": [[(0, 6), (0, 1), (1, 0), (3, 0), (4, 1), (4, 6)]],
+    "V": [[(0, 6), (2, 0), (4, 6)]],
+    "W": [[(0, 6), (1, 0), (2, 4), (3, 0), (4, 6)]],
+    "X": [[(0, 0), (4, 6)], [(0, 6), (4, 0)]],
+    "Y": [[(0, 6), (2, 3), (4, 6)], [(2, 3), (2, 0)]],
+    "Z": [[(0, 6), (4, 6), (0, 0), (4, 0)]],
+    "0": [_O, [(0.4, 0.6), (3.6, 5.4)]],      # số 0 có gạch chéo để khỏi nhầm chữ O
+    "1": [[(1, 5), (2, 6), (2, 0)], [(1, 0), (3, 0)]],
+    "2": [[(0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (0, 0), (4, 0)]],
+    "3": [[(0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (1.5, 3)],
+          [(3, 3), (4, 2), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "4": [[(3, 0), (3, 6), (0, 2), (4, 2)]],
+    "5": [[(4, 6), (0, 6), (0, 3.5), (3, 3.5), (4, 2.5), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "6": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2.5), (3, 3.5), (1, 3.5),
+           (0, 2.5)]],
+    "7": [[(0, 6), (4, 6), (1.5, 0)]],
+    "8": [[(1, 3), (0, 4), (0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (1, 3), (0, 2), (0, 1), (1, 0),
+           (3, 0), (4, 1), (4, 2), (3, 3)]],
+    "9": [[(0, 1), (1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 3.5), (1, 2.5), (3, 2.5),
+           (4, 3.5)]],
+    "-": [[(0.5, 3), (3.5, 3)]],
+    "_": [[(0, 0), (4, 0)]],
+    ".": [[(1.7, 0), (2.3, 0), (2.3, 0.6), (1.7, 0.6), (1.7, 0)]],
+    "/": [[(0, 0), (4, 6)]],
+    "(": [[(2.5, 6.5), (1.5, 5), (1.5, 1), (2.5, -0.5)]],
+    ")": [[(1.5, 6.5), (2.5, 5), (2.5, 1), (1.5, -0.5)]],
+    "#": [[(1.3, 0), (1.8, 6)], [(2.6, 0), (3.1, 6)], [(0.4, 2), (3.8, 2)], [(0.2, 4), (3.6, 4)]],
+    ":": [[(2, 4), (2, 4.6)], [(2, 1), (2, 1.6)]],
+    "+": [[(0.5, 3), (3.5, 3)], [(2, 1.5), (2, 4.5)]],
+    " ": [],
+}
 
 
-def _font():
-    global _FONT
-    if _FONT is None:
-        from matplotlib.font_manager import FontProperties
-        _FONT = FontProperties(family="DejaVu Sans", weight="bold")
-    return _FONT
-
-
-@lru_cache(maxsize=256)
-def _unit_rings(text: str) -> tuple[tuple[tuple[tuple[float, float], ...], ...], float, float]:
-    """Viền chữ chuẩn hóa: chiều cao chữ hoa = 1, gốc (0,0) ở góc dưới-trái. Trả (rings, rộng, cao)."""
-    from matplotlib.textpath import TextPath
-    tp = TextPath((0, 0), text, size=1.0, prop=_font())
-    cap = TextPath((0, 0), "H", size=1.0, prop=_font()).get_extents()
-    k = 1.0 / max(cap.height, 1e-9)
-    polys = tp.to_polygons(closed_only=True)
-    if not polys:
-        return (), 0.0, 0.0
-    xs = [p[0] for poly in polys for p in poly]
-    ys = [p[1] for poly in polys for p in poly]
-    x0, y0 = min(xs), min(ys)
-    rings = tuple(tuple(((x - x0) * k, (y - y0) * k) for x, y in poly) for poly in polys if len(poly) >= 3)
-    return rings, (max(xs) - x0) * k, (max(ys) - y0) * k
+def _chars(text: str) -> list[str]:
+    return [c for c in (text or "").upper() if c in GLYPHS]
 
 
 def text_size(text: str, height: float) -> tuple[float, float]:
     """(rộng, cao) khung bao chuỗi khắc với chiều cao chữ hoa `height` mm."""
-    _, w, h = _unit_rings(text)
-    return float(w * height), float(h * height)
+    n = len(_chars(text))
+    if n == 0:
+        return 0.0, 0.0
+    k = height / _CAP
+    return float(((n - 1) * _ADV + 4.0) * k), float(height)
 
 
-def text_rings(text: str, x: float, y: float, height: float) -> list[list[tuple[float, float]]]:
-    """Các vòng viền chữ (mm), góc dưới-trái khung bao tại (x, y)."""
-    rings, _, _ = _unit_rings(text)
-    return [[(round(x + px * height, 4), round(y + py * height, 4)) for px, py in r] for r in rings]
+def text_strokes(text: str, x: float, y: float, height: float, angle: float = 0.0
+                 ) -> list[list[tuple[float, float]]]:
+    """Các nét chữ (đường hở, mm). Mỗi nét = 1 lần hạ dao.
+
+    angle = 0: chữ ngang, góc dưới-trái khung bao tại (x, y).
+    angle = 90: chữ dọc đọc từ dưới lên, khung bao có góc dưới-trái tại (x, y) (rộng = chiều cao chữ)."""
+    k = height / _CAP
+    out = []
+    for i, c in enumerate(_chars(text)):
+        ox = i * _ADV * k
+        for stroke in GLYPHS[c]:
+            pts = [(ox + px * k, py * k) for px, py in stroke]
+            if abs(angle - 90) < 1e-6:     # xoay 90° ngược chiều kim đồng hồ rồi dời vào khung
+                pts = [(height - v, u) for u, v in pts]
+            out.append([(round(x + u, 4), round(y + v, 4)) for u, v in pts])
+    return out

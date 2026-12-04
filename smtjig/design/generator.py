@@ -551,10 +551,9 @@ class _Builder:
         r = self.r
         if not r.get("engrave", True):
             return
-        h = max(float(r.get("engrave_height") or 0), ENGRAVE_MIN_HEIGHT)
+        h0 = max(float(r.get("engrave_height") or 0), ENGRAVE_MIN_HEIGHT)
         txt = part.part_no
-        tw, th = text_size(txt, h)
-        if tw <= 0:
+        if text_size(txt, h0)[0] <= 0:
             return
         occ = []
         for f in part.features:
@@ -580,26 +579,43 @@ class _Builder:
         pa = prep(allowed) if allowed is not None else None
         x0, y0, x1, y1 = ol.bounds
         best = None
-        if pa is not None:
+
+        def scan(bw: float, bh: float):
             step = 1.0
             y = y0
-            while y + th <= y1 and best is None:
+            while y + bh <= y1:
                 x = x0
-                while x + tw <= x1:
-                    if pa.contains(box(x - 0.5, y - 0.5, x + tw + 0.5, y + th + 0.5)):
-                        best = (x, y)
-                        break
+                while x + bw <= x1:
+                    if pa.contains(box(x - 0.5, y - 0.5, x + bw + 0.5, y + bh + 0.5)):
+                        return x, y
                     x += step
                 y += step
+            return None
+
+        if pa is not None:
+            # thử cỡ chữ từ mặc định giảm dần tới 4.5 mm (không nhỏ hơn); ngang trước, dọc sau
+            heights = [h0] + [v for v in (h0 - 0.5 * i for i in range(1, 20)) if v > ENGRAVE_MIN_HEIGHT]
+            heights = sorted(set(heights + [ENGRAVE_MIN_HEIGHT]), reverse=True)
+            for h in heights:
+                tw, th = text_size(txt, h)
+                for ang, bw, bh in ((0.0, tw, th), (90.0, th, tw)):
+                    pos = scan(bw, bh)
+                    if pos:
+                        best = (pos[0], pos[1], h, ang, bw, bh)
+                        break
+                if best:
+                    break
         if best is None:
-            self.note(f"CẢNH BÁO: {part.part_no} không đủ chỗ trống để khắc mã chi tiết cao {fmt(h)} mm "
-                      f"(tối thiểu {fmt(ENGRAVE_MIN_HEIGHT)} mm) — chọn vị trí khắc khi duyệt.")
+            self.note(f"CẢNH BÁO: {part.part_no} không đủ chỗ trống để khắc mã chi tiết cao "
+                      f"{fmt(ENGRAVE_MIN_HEIGHT)} mm (tối thiểu) — chọn vị trí khắc khi duyệt.")
             return
-        x, y = round(best[0], 2), round(best[1], 2)
+        x, y, h, ang, bw, bh = best
+        x, y = round(x, 2), round(y, 2)
         depth = float(r.get("engrave_depth") or 0.3)
-        part.features.append(Feature(kind="engrave", side="top", x=x, y=y, width=h, depth=depth, text=txt,
-                                     polygon=[(x, y), (x + tw, y), (x + tw, y + th), (x, y + th)],
-                                     note=f"Khắc chữ \"{txt}\" cao {fmt(h)} mm, sâu {fmt(depth)} mm"))
+        part.features.append(Feature(kind="engrave", side="top", x=x, y=y, width=h, depth=depth, text=txt, d=ang,
+                                     polygon=[(x, y), (x + bw, y), (x + bw, y + bh), (x, y + bh)],
+                                     note=f"Khắc chữ 1 nét \"{txt}\" cao {fmt(h)} mm, sâu {fmt(depth)} mm"
+                                          + (" (dọc)" if ang else "")))
 
     def finalize_part(self, part: JigPart, ol: SPoly) -> None:
         """Sắp xếp nguyên công, kiểm tra feature nằm trong biên, thêm profile."""

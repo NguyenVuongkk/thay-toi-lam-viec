@@ -169,9 +169,10 @@ def _draw_part(ax, part: JigPart, design: JigDesign, board: BoardData | None, de
         elif f.kind == "counterbore":
             ax.add_patch(Circle((f.x, f.y), f.d / 2, fc=_depth_color(f.depth, T), ec=INK, lw=0.6, zorder=5))
         elif f.kind == "engrave" and f.text:
-            from .engrave import text_rings
-            for ring in text_rings(f.text, f.x, f.y, f.width):
-                ax.add_patch(MPoly(ring, closed=True, fill=False, ec=ENGR_C, lw=0.5, zorder=6))
+            from .engrave import text_strokes
+            for st in text_strokes(f.text, f.x, f.y, f.width, f.d):
+                ax.plot([q[0] for q in st], [q[1] for q in st], color=ENGR_C, lw=0.9, solid_capstyle="round",
+                        zorder=6)
     rk = design.params.get("rail_keepout") or 0
     if rk and design.jig_type in ("wave_pallet", "reflow_carrier") and part is design.parts[0]:
         x0, y0, x1, y1 = _bounds(part.outline)
@@ -248,7 +249,7 @@ def _legend_text(key, n, T):
     if kind == "counterbore":
         return f"Khoét bậc Ø{fmt(key[1])} sâu {fmt(key[2])}", n
     if kind == "engrave":
-        return f"Khắc chữ cao {fmt(key[1])} sâu {fmt(key[2])}", n
+        return f"Khắc chữ 1 nét cao {fmt(key[1])} sâu {fmt(key[2])}", n
     d, thru, tol = key[1], key[2], key[3]
     return f"Lỗ Ø{fmt(d)} {tol + ' ' if tol else ''}{'thủng' if thru else 'tịt'}", n
 
@@ -758,11 +759,11 @@ def export_part_dxf(part: JigPart, path: Path) -> Path:
             x, y = pts[0]
             text(f"RÃNH RỘNG {fmt(f.width)} SÂU {f.depth:.2f}", x, y + 1.5, ln, 1.5)
         elif f.kind == "engrave" and f.text:
-            from .engrave import text_rings
+            from .engrave import text_strokes
             ln = _layer(doc, "ENGRAVE")
-            for ring in text_rings(f.text, f.x, f.y, f.width):
-                msp.add_lwpolyline(ring, close=True, dxfattribs={"layer": ln})
-            text(f"KHẮC CAO {fmt(f.width)} SÂU {f.depth:.2f}", f.x, f.y - 2.0, ln, 1.2)
+            for st in text_strokes(f.text, f.x, f.y, f.width, f.d):   # font 1 nét: polyline hở
+                msp.add_lwpolyline(st, close=False, dxfattribs={"layer": ln})
+            text(f"KHẮC 1 NÉT CAO {fmt(f.width)} SÂU {f.depth:.2f}", f.x, f.y - 2.0, ln, 1.2)
     x0, y0, x1, y1 = _bounds(part.outline)
     text(f"{part.part_no} - {part.name}", x0, y1 + 8, h=3.5)
     text(f"{part.material} DÀY {fmt(part.thickness)} - PHÔI {fmt(part.stock_x)}x{fmt(part.stock_y)} - "

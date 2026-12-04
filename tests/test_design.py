@@ -205,3 +205,14 @@ def test_engrave_min_height(board):
     eng = [f for p in d.parts for f in p.features if f.kind == "engrave"]
     assert eng and all(f.width >= ENGRAVE_MIN_HEIGHT for f in eng)
     assert eng[0].text == d.parts[0].part_no
+
+
+def test_engrave_single_stroke():
+    """Font 1 nét: mọi ký tự của mã chi tiết đều có nét; nét là đường hở (không phải viền kín)."""
+    from smtjig.design.engrave import GLYPHS, text_size, text_strokes
+    for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-":
+        assert c == " " or GLYPHS[c], c
+    st = text_strokes("H", 0, 0, 6.0)
+    assert len(st) == 3 and all(s[0] != s[-1] for s in st)
+    w, h = text_size("DH-2612-001-01", 4.5)
+    assert h == 4.5 and w > 0

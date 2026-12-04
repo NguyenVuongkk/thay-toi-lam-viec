@@ -16,7 +16,7 @@
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Quy tắc xưởng (người dùng yêu cầu — luôn giữ)
-- Chữ khắc trên jig cao tối thiểu **4.5 mm** (`ENGRAVE_MIN_HEIGHT` trong `design/engrave.py`).
+- Chữ khắc trên jig cao tối thiểu **4.5 mm**, dùng **font 1 nét** (single-stroke, `design/engrave.py`), không khắc viền.
 - Jig SMT (pallet hàn sóng, carrier reflow, đỡ in kem) không yêu cầu tấm thép đè → **chỉ có tấm chính**, không chốt/kẹp/nam châm/vít/keo (`steel_cover`).
 - Bản vẽ: chỉ thể hiện linh kiện mặt sau (bottom); hình to nhất có thể, ít khoảng trống; ghi chú để khung nhỏ.
 - Chiều cao linh kiện "chưa chắc" → vẫn hỏi lại lần sau + khoét hốc sâu thêm (`comp_unsure_extra_z`).

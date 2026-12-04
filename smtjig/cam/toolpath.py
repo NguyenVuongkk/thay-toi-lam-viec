@@ -799,7 +799,7 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
     if f.kind == "engrave":
         if not f.text or f.width <= 0:
             return segs
-        from ..design.engrave import text_rings
+        from ..design.engrave import text_strokes
         tool = ctx.first_tool("chamfer") or ctx.first_tool("spot")
         if tool is None:
             ems = [x for x in ctx.tools if x.kind == "endmill"]
@@ -807,17 +807,21 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
         if tool is None:
             W.append(f"{name}: không có dao khắc (vát/định tâm) - bỏ qua khắc chữ.")
             return segs
-        rings = text_rings(f.text, f.x, f.y, f.width)
+        strokes = text_strokes(f.text, f.x, f.y, f.width, f.d)   # font 1 nét: chạy dao theo tâm nét
         z = -abs(f.depth or 0.3)
-        lab = f"{name} KHAC CAO {f.width:g} SAU {abs(z):g} DAO T{tool.t_no}"
+        lab = f"{name} KHAC 1 NET CAO {f.width:g} SAU {abs(z):g} DAO T{tool.t_no}"
 
         def build(pb, p):
-            for ring in rings:
-                pb.rapid_xy(*ring[0])
-                pb.plunge_to(z, p.plunge)
-                for q in ring[1:] + ring[:1]:
+            for st in strokes:
+                if pb.x is not None and abs(pb.x - st[0][0]) < 1e-6 and abs(pb.y - st[0][1]) < 1e-6 \
+                        and pb.z <= z + 1e-6:
+                    pass                                   # nét nối tiếp ngay điểm cuối: khỏi nhấc dao
+                else:
+                    pb.rapid_xy(*st[0])
+                    pb.plunge_to(z, p.plunge)
+                for q in st[1:]:
                     pb.feed(q[0], q[1], f=p.feed)
-                pb.retract()
+            pb.retract()
         add(_seg(ctx, tool, lab, GROUP_CHAMFER, build))
         return segs
 

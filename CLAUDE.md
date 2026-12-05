@@ -15,5 +15,8 @@
 - Build EXE: GitHub Actions `Build Windows EXE` (chạy tay qua `gh workflow run build-windows.yml --ref main`), có bước `--selftest` mở thử exe.
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
+## Git
+- Sau khi làm xong và test đạt: commit, push rồi **tự tạo pull request vào `main`** (người dùng đã cho phép sẵn, không cần hỏi lại). Nếu nhánh đã có pull request đang mở thì chỉ push để cập nhật.
+
 ## Hạn chế đã biết
 Gerber chưa hỗ trợ %SR% (panel) và %LPC%; STEP chưa dựng vát mép cửa sổ và chốt/bạc mua sẵn; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.

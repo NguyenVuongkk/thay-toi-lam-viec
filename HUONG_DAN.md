@@ -78,3 +78,10 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
   - `workflow.py`: quy trình tổng
 - Kiểm thử: `python -m pytest tests -q`
 - Dữ liệu mẫu: `samples/demo_board.zip` (tạo lại bằng `python samples/make_sample.py`)
+
+## An toàn dữ liệu (Cài đặt → Dữ liệu & sao lưu)
+- **Sao lưu ngay** (Ctrl+B) / **Sao lưu ra file...**: tạo file .zip gồm cơ sở dữ liệu và toàn bộ file đính kèm (Gerber, PDF, DXF, chương trình CNC).
+- **Tự sao lưu mỗi ngày**: bật sẵn. Phần mềm sao lưu khi mở và kiểm tra lại mỗi giờ; giữ 30 bản tự động gần nhất (bản thủ công không bị xóa). Nên chọn thư mục sao lưu ở ổ khác, USB hoặc thư mục đồng bộ Google Drive/OneDrive.
+- **Khôi phục**: chọn file .zip (hoặc bấm đúp vào bản trong danh sách). Phần mềm tự sao lưu dữ liệu hiện tại trước khi ghi đè.
+- **Nhật ký thao tác**: ghi tự động mọi lần tạo/sửa/xóa đơn hàng, báo giá (đơn giá, giá vốn, ngày hứa giao...), khách hàng, PO, thanh toán, giao hàng, chi phí — kèm người sửa và thời điểm. Nhập tên **Người đang dùng máy** để nhật ký ghi đúng người. Trong cửa sổ đơn hàng có nút **Nhật ký sửa đổi**.
+- **Kiểm tra khi khởi động**: phần mềm tự kiểm tra cơ sở dữ liệu; nếu hỏng sẽ giữ bản lỗi (corrupt_*.db), tự sửa hoặc lấy bản sao lưu gần nhất và báo cho bạn biết.

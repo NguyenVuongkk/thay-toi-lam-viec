@@ -385,6 +385,9 @@ class SettingsPage(QWidget):
                  "Giá phôi dùng để tính giá vốn khi báo giá.",
             validator=self._material_validate)
         self.tabs.addTab(self.materials_tab, "Vật liệu")
+        from .page_datasafety import DataSafetyTab
+        self.data_tab = DataSafetyTab(db, self)
+        self.tabs.addTab(self.data_tab, "Dữ liệu && sao lưu")
         self.refresh()
 
     # ------------------------------------------------------------------ tab Công ty
@@ -683,3 +686,4 @@ class SettingsPage(QWidget):
         self.machines_tab.refresh()
         self.tools_tab.refresh()
         self.materials_tab.refresh()
+        self.data_tab.refresh()

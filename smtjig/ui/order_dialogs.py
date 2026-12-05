@@ -25,7 +25,8 @@ from .style import set_kind
 TAB_INFO, TAB_BOARD, TAB_DESIGN, TAB_QUOTE, TAB_RELEASE, TAB_DELIVERY = range(6)
 EDITABLE_BOARD = ("quoting", "design_review")
 DIMS_SOURCE = {"library": "Thư viện", "estimated": "Ước lượng", "manual": "Nhập tay", "unknown": "Chưa rõ",
-               "builtin": "Thư viện", "learned": "Đã học", "": ""}
+               "builtin": "Thư viện", "learned": "Đã học", "cad": "File CAD",
+               "photo": "Đo trên ảnh", "": ""}
 MAKE_NAMES = {"cnc": "Gia công CNC", "lathe": "Tiện", "purchase": "Mua sẵn"}
 PHOTO_EXT = (".jpg", ".jpeg", ".png", ".bmp")
 
@@ -218,9 +219,11 @@ class BoardFilesDialog(QDialog):
     """Chọn file bảng mạch: Gerber (zip / nhiều file / thư mục), Pick&Place, BOM, ảnh."""
 
     GROUPS = [
-        ("gerber", "1. Gerber + file khoan  (BẮT BUỘC)",
+        ("gerber", "1. Gerber + file khoan  hoặc  ODB++ / IPC-2581  (BẮT BUỘC)",
          "File .zip của khách, hoặc chọn nhiều file / cả thư mục. Cần có lớp viền bảng mạch (Edge_Cuts / GKO / GM1), "
-         "lớp kem hàn hoặc lớp đồng, và file khoan (.drl / .txt)."),
+         "lớp kem hàn hoặc lớp đồng, và file khoan (.drl / .txt). Panel (%SR%) được tự trải ra. "
+         "Nếu khách gửi ODB++ (.tgz hoặc thư mục) hoặc IPC-2581 (.xml / .cvg) thì chỉ cần file đó — "
+         "đã có sẵn vị trí, kích thước linh kiện."),
         ("pnp", "2. Pick & Place / Centroid  (rất nên có)",
          "File tọa độ linh kiện (.csv / .pos / .txt) — để biết vị trí và góc xoay linh kiện."),
         ("bom", "3. BOM  (rất nên có)",
@@ -286,7 +289,8 @@ class BoardFilesDialog(QDialog):
 
     _FILTERS = {
         "gerber": "Gerber / Zip / Khoan (*.zip *.gbr *.ger *.gtl *.gbl *.gto *.gbo *.gts *.gbs *.gtp *.gbp *.gko *.gm1 "
-                  "*.gml *.drl *.txt *.xln *.exc *.nc *.art *.pho *.cmp *.sol);;Tất cả (*.*)",
+                  "*.gml *.drl *.txt *.xln *.exc *.nc *.art *.pho *.cmp *.sol);;"
+                  "ODB++ / IPC-2581 (*.tgz *.tar.gz *.tar *.zip *.xml *.cvg);;Tất cả (*.*)",
         "pnp": "Pick & Place (*.csv *.pos *.txt *.xlsx *.mnt *.mnb);;Tất cả (*.*)",
         "bom": "BOM (*.csv *.xlsx *.xls *.txt);;Tất cả (*.*)",
         "photo": "Ảnh (*.jpg *.jpeg *.png *.bmp);;Tất cả (*.*)",
@@ -703,7 +707,11 @@ class OrderDialog(QDialog, TaskRunner):
         self.b_dims.clicked.connect(lambda: self.open_dims_dialog())
         self.b_photo = _btn("Thêm ảnh bảng mạch...")
         self.b_photo.clicked.connect(self.add_photo_clicked)
-        for b in (self.b_import, self.b_dims, self.b_photo):
+        self.b_align = _btn("Căn ảnh với Gerber / đo chiều cao...", "",
+                            "Chồng ảnh chụp lên Gerber, vẽ khối linh kiện theo chiều cao để đối chiếu, "
+                            "chấm đỉnh linh kiện trên ảnh để đo chiều cao")
+        self.b_align.clicked.connect(self.align_photo_clicked)
+        for b in (self.b_import, self.b_dims, self.b_photo, self.b_align):
             bar.addWidget(b)
         bar.addStretch(1)
         v.addLayout(bar)
@@ -777,6 +785,34 @@ class OrderDialog(QDialog, TaskRunner):
         files, _ = QFileDialog.getOpenFileNames(self, "Chọn ảnh bảng mạch", "", BoardFilesDialog._FILTERS["photo"])
         if files:
             self.start_import(files, self.board.thickness if self.board else self._default_thick)
+
+    def align_photo_clicked(self) -> None:
+        from .photo_align import PhotoAlignDialog
+        if not self.board:
+            error_box(self, "Chưa có bảng mạch", "Hãy nạp file Gerber / ODB++ / IPC-2581 trước.")
+            return
+        photos = [f for f in O.order_files(self.db, self.order_id)
+                  if f["kind"] == "photo" and Path(f["path"]).is_file()]
+        if not photos:
+            files, _ = QFileDialog.getOpenFileNames(self, "Chọn ảnh bảng mạch", "",
+                                                    BoardFilesDialog._FILTERS["photo"])
+            if not files:
+                return
+            try:
+                for p in files:
+                    O.add_order_file(self.db, self.order_id, p, "photo")
+            except Exception as e:  # noqa: BLE001
+                error_box(self, "Không thêm được ảnh", e)
+                return
+            photos = [f for f in O.order_files(self.db, self.order_id)
+                      if f["kind"] == "photo" and Path(f["path"]).is_file()]
+        dlg = PhotoAlignDialog(self, self.board, [f["path"] for f in photos])
+        if dlg.exec() == QDialog.Accepted and dlg.heights():
+            try:
+                W.apply_photo_heights(self.db, self.order_id, dlg.heights())
+            except Exception as e:  # noqa: BLE001
+                error_box(self, "Không lưu được chiều cao", e)
+            self.reload(emit=True)
 
     def start_import(self, paths: list[str], thickness: float = 1.6) -> None:
         paths = expand_paths(list(paths or []))
@@ -1622,6 +1658,7 @@ class OrderDialog(QDialog, TaskRunner):
         self.b_import.setEnabled(not b and ed)
         self.b_photo.setEnabled(not b and st != "cancelled")
         self.b_dims.setEnabled(not b and ed and has_board)
+        self.b_align.setEnabled(not b and st != "cancelled" and has_board)
         self.b_design.setEnabled(not b and ed and has_board)
         self.b_defaults.setEnabled(not b and ed)
         self.b_estimate.setEnabled(not b and live and has_design)

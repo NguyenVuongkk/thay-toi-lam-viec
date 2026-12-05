@@ -36,7 +36,7 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 | Bước | Anh làm | Phần mềm làm |
 |---|---|---|
 | 1 | **Đơn hàng → Đơn hàng mới**: khách, loại jig, số lượng, ngày khách cần | Tạo mã đơn `DH-YYMM-xxx`, trạng thái *Đang báo giá* |
-| 2 | Nạp file: Gerber (.zip hoặc từng file), file khoan, Pick&Place, BOM, ảnh bảng mạch | Đọc đường viền, lỗ, pad, vị trí linh kiện; tự dò lệch gốc tọa độ giữa PnP và Gerber |
+| 2 | Nạp file: Gerber (.zip hoặc từng file), file khoan, Pick&Place, BOM, ảnh bảng mạch — hoặc ODB++ (.tgz / thư mục) / IPC-2581 (.xml, .cvg) | Đọc đường viền, lỗ, pad, vị trí linh kiện; tự dò lệch gốc tọa độ giữa PnP và Gerber; panel `%SR%` tự trải ra và nhân linh kiện theo panel; ODB++/IPC-2581 lấy luôn kích thước, chiều cao gói linh kiện |
 | 3 | Xác nhận kích thước các linh kiện tô vàng (chưa rõ chiều cao) | **Tự học**: lưu vào Thư viện linh kiện, lần sau gặp lại tự điền |
 | 4 | Bấm **Tạo thiết kế sơ bộ** | Sinh jig theo loại: hốc bảng mạch, hốc tránh linh kiện, cửa sổ hàn, chốt H7, rãnh router...; bản vẽ PDF A3 |
 | 5 | Bấm **Ước tính thời gian & ngày giao** | Lập trình CNC thử để tính giờ máy, xếp vào hàng đợi hiện tại, cộng thời gian chờ vật tư, lắp ráp, QC → **ngày có thể giao** và giá đề xuất |
@@ -59,9 +59,10 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
 - **Bản vẽ sơ bộ:** chỉ là đề xuất tự động. **Kỹ sư phải kiểm tra trước khi duyệt**, đặc biệt các mục cảnh báo màu đỏ.
 
 ## 5. Giới hạn hiện tại (sẽ cải tiến sau)
-- Gerber: chưa hỗ trợ lặp bước `%SR%` (panel ghép) và vùng clear `%LPC%`. Rãnh phay trong file khoan được đổi thành chuỗi lỗ.
+- Gerber: lớp âm `%LPC%` được xử lý theo khung bao (pad bị xóa hẳn hoặc bị cắt một phía); hình khoét phức tạp hơn chỉ xấp xỉ. Rãnh phay trong file khoan được đổi thành chuỗi lỗ.
+- ODB++: bỏ qua đối tượng cực âm (có cảnh báo); symbol tự định nghĩa lấy theo khung bao.
 - Không có file Pick&Place: phần mềm đoán linh kiện từ cụm pad kem, độ tin cậy thấp, cần xác nhận nhiều.
-- Ảnh bảng mạch hiện chỉ lưu để tham khảo, **chưa tự nhận diện linh kiện từ ảnh**.
+- Ảnh bảng mạch: nút **Căn ảnh với Gerber / đo chiều cao...** ở tab Bảng mạch. Chấm ≥ 4 điểm (4 góc bảng, lỗ định vị) để chồng ảnh lên Gerber; ảnh **chụp nghiêng 30–60°** thì phần mềm vẽ khối linh kiện theo chiều cao và cho chấm đỉnh linh kiện để đo chiều cao (sai số khoảng 0,1–0,3 mm mỗi pixel chấm lệch). Ảnh chụp thẳng góc chỉ đối chiếu 2D. Phần mềm **chưa tự nhận diện linh kiện từ ảnh** — người dùng tự chấm.
 - Chưa mô phỏng va chạm đồ kẹp. Kẹp phôi ngoài vùng chạy dao, Z an toàn 10 mm.
 - Mỗi lần chỉ một máy tính dùng (SQLite). Có thể nâng cấp lên máy chủ LAN sau.
 

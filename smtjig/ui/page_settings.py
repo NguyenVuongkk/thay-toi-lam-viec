@@ -191,7 +191,8 @@ class CrudTab(QWidget):
     def __init__(self, db: Database, table: str, columns: Sequence[tuple], fields: Sequence[Field],
                  order_by: str, title: str, note: str = "", parent=None,
                  can_delete: Optional[Callable[[dict], Optional[str]]] = None,
-                 validator: Optional[Callable[[dict, Optional[dict]], Optional[str]]] = None):
+                 validator: Optional[Callable[[dict, Optional[dict]], Optional[str]]] = None,
+                 extra: Sequence[tuple[str, Callable]] = ()):
         super().__init__(parent)
         self.db, self.table, self.fields, self.order_by, self.title = db, table, fields, order_by, title
         self.can_delete, self.validator = can_delete, validator
@@ -205,6 +206,8 @@ class CrudTab(QWidget):
         bar.addWidget(_btn("Thêm mới", self.add, True))
         bar.addWidget(_btn("Sửa", self.edit))
         bar.addWidget(_btn("Xóa", self.delete))
+        for text, slot in extra:
+            bar.addWidget(_btn(text, slot))
         bar.addStretch(1)
         hint = QLabel("Nhấp đúp vào dòng để sửa. Dữ liệu được lưu ngay khi bấm «Lưu» trong hộp thoại.")
         hint.setStyleSheet("color:#666;")
@@ -317,6 +320,7 @@ class SettingsPage(QWidget):
              ("controller", "Bộ điều khiển"), ("travel_x", "Hành trình X", _num_text),
              ("travel_y", "Hành trình Y", _num_text), ("travel_z", "Hành trình Z", _num_text),
              ("max_rpm", "Trục chính max (v/ph)", _num_text), ("tool_slots", "Số ổ dao"),
+             ("g54_x", "G54 X", _num_text), ("g54_y", "G54 Y", _num_text), ("g54_z", "G54 Z", _num_text),
              ("hourly_cost", "Chi phí/giờ", money), ("active", "Đang hoạt động", _yes), ("notes", "Ghi chú")],
             [("name", "Tên máy", "text", {"required": True}),
              ("kind", "Loại", "choice", {"choices": MACHINE_KINDS}),
@@ -327,12 +331,19 @@ class SettingsPage(QWidget):
              ("max_rpm", "Tốc độ trục chính max", "float", {"max": 100000, "decimals": 0, "step": 500,
                                                             "suffix": " v/ph"}),
              ("tool_slots", "Số ổ dao", "int", {"max": 200}),
+             ("g54_x", "Tọa độ máy gốc G54 X", "float", {"min": -5000, "max": 5000, "decimals": 3,
+                                                        "suffix": " mm", "zero_none": True}),
+             ("g54_y", "Tọa độ máy gốc G54 Y", "float", {"min": -5000, "max": 5000, "decimals": 3,
+                                                        "suffix": " mm", "zero_none": True}),
+             ("g54_z", "Tọa độ máy gốc G54 Z", "float", {"min": -5000, "max": 5000, "decimals": 3,
+                                                        "suffix": " mm", "zero_none": True}),
              ("hourly_cost", "Chi phí máy / giờ", "money", {"suffix": " đ", "default": 150000}),
              ("active", "Đang hoạt động", "bool", {"default": True}),
              ("notes", "Ghi chú", "text")],
             "id", "máy",
             note="Máy loại «Phay CNC» được dùng để xếp lịch gia công; máy loại «Lắp ráp» dùng cho tổ lắp ráp/QC. "
-                 "Máy ngừng hoạt động sẽ không được xếp việc.",
+                 "Máy ngừng hoạt động sẽ không được xếp việc. Tọa độ máy G54 (đọc ở OFFSET > WORK, thường là số âm) "
+                 "dùng để kiểm tra chương trình có vượt hành trình không; để 0 nếu chưa đo.",
             can_delete=self._machine_can_delete, validator=self._machine_validate)
         self.tabs.addTab(self.machines_tab, "Máy CNC")
 
@@ -340,8 +351,11 @@ class SettingsPage(QWidget):
             db, "tools",
             [("t_no", "Số T"), ("name", "Tên dao"), ("kind", "Loại", lambda v: _TOOL_NAME.get(v, v or "")),
              ("diameter", "Đường kính (mm)", _num_text), ("flutes", "Số me"),
-             ("flute_length", "Chiều dài lưỡi (mm)", _num_text), ("tool_material", "Vật liệu dao"),
-             ("active", "Hoạt động", _yes)],
+             ("flute_length", "Chiều dài lưỡi (mm)", _num_text), ("stickout", "Nhô (mm)", _num_text),
+             ("holder_d", "Đầu kẹp D", _num_text), ("h_no", "H", lambda v: v or "=T"),
+             ("d_no", "D", lambda v: v or "=T"), ("h_offset", "Bù H máy", _num_text),
+             ("d_offset", "Bù D máy", _num_text), ("synced_at", "Đồng bộ lúc", lambda v: (v or "")[:16]),
+             ("tool_material", "Vật liệu dao"), ("active", "Hoạt động", _yes)],
             [("t_no", "Số T (ổ dao)", "int", {"min": 1, "max": 999, "default": 1}),
              ("name", "Tên dao", "text", {"required": True}),
              ("kind", "Loại", "choice", {"choices": TOOL_KINDS}),
@@ -350,13 +364,26 @@ class SettingsPage(QWidget):
              ("flutes", "Số me", "int", {"min": 1, "max": 12, "default": 2}),
              ("flute_length", "Chiều dài lưỡi", "float", {"min": 0.5, "max": 300, "decimals": 1,
                                                           "suffix": " mm", "default": 20}),
+             ("stickout", "Chiều dài nhô khỏi đầu kẹp", "float", {"max": 300, "decimals": 1,
+                                                                  "suffix": " mm", "default": 30}),
+             ("holder_d", "Đường kính đầu kẹp / đai ốc", "float", {"max": 200, "decimals": 1,
+                                                                   "suffix": " mm", "default": 32}),
+             ("h_no", "Số bù H (0 = theo T)", "int", {"max": 999}),
+             ("d_no", "Số bù D (0 = theo T)", "int", {"max": 999}),
+             ("h_offset", "Giá trị bù H trên máy", "float", {"min": -1000, "max": 1000, "decimals": 4,
+                                                             "suffix": " mm"}),
+             ("d_offset", "Giá trị bù D trên máy", "float", {"min": -100, "max": 100, "decimals": 4,
+                                                             "suffix": " mm"}),
              ("tool_material", "Vật liệu dao", "choice",
               {"choices": [("carbide", "Carbide (hợp kim)"), ("hss", "HSS (thép gió)")], "editable": True}),
              ("active", "Hoạt động", "bool", {"default": True})],
             "t_no, id", "dao",
-            note="Số T phải khớp với ổ dao trên máy. Chương trình CNC gọi dao theo số T (T.. M06), "
-                 "nếu lắp sai ổ máy sẽ chạy sai dao.",
-            validator=self._tool_validate)
+            note="Số T phải khớp với ổ dao trên máy. Chương trình CNC gọi dao theo số T (T.. M06) và G43 H... "
+                 "Chiều dài nhô + đầu kẹp dùng kiểm tra va chạm. Đồng bộ bù dao: trên máy PUNCH bảng OFFSET ra "
+                 "thẻ nhớ rồi «Nhập bù dao từ máy»; hoặc «Xuất chương trình bù dao» để nạp lên máy.",
+            validator=self._tool_validate,
+            extra=[("Nhập bù dao từ máy...", self.import_offsets),
+                   ("Xuất chương trình bù dao (G10)...", self.export_offsets)])
         self.tabs.addTab(self.tools_tab, "Dao cụ")
 
         self.materials_tab = CrudTab(
@@ -385,6 +412,7 @@ class SettingsPage(QWidget):
                  "Giá phôi dùng để tính giá vốn khi báo giá.",
             validator=self._material_validate)
         self.tabs.addTab(self.materials_tab, "Vật liệu")
+        self.tabs.addTab(self._build_post(), "Post Fanuc && an toàn CAM")
         self.refresh()
 
     # ------------------------------------------------------------------ tab Công ty
@@ -646,6 +674,162 @@ class SettingsPage(QWidget):
                                  "Vào trang Sản xuất bấm «Lập lịch lại» để áp dụng lịch mới.")
         return True
 
+    # ------------------------------------------------------------------ tab Post Fanuc & an toàn CAM
+    POST_FIELDS = [
+        # key, nhãn, kiểu, tùy chọn
+        ("post_line_numbers", "Đánh số dòng N", "bool", {}),
+        ("post_n_step", "Bước số dòng N", "int", {"min": 1, "max": 100}),
+        ("post_decimal", "Kiểu số thập phân", "choice", {"choices": [("point", "Z50.  (dấu chấm cuối)"),
+                                                                     ("full", "Z50.0 (thêm số 0)")]}),
+        ("post_home", "Về gốc khi thay dao / kết thúc", "choice",
+         {"choices": [("G28", "G91 G28 Z0."), ("G53", "G53 G00 Z0. (cần máy hỗ trợ G53)")]}),
+        ("post_m01", "Dừng tùy chọn M01 giữa các dao", "bool", {}),
+        ("post_preselect", "Gọi trước dao kế tiếp (T.. sau M06)", "bool", {}),
+        ("post_end_y_home", "Cuối chương trình đưa bàn về Y0 (lấy phôi)", "bool", {}),
+        ("post_end_code", "Mã kết thúc", "choice", {"choices": [("M30", "M30"), ("M02", "M02"), ("M99", "M99")]}),
+        ("post_safe_line", "Dòng khởi tạo an toàn", "text", {}),
+        ("post_version", "Phiên bản post (tăng khi sửa)", "text", {}),
+        ("fanuc_offset_memory", "Kiểu bộ nhớ bù dao Fanuc", "choice",
+         {"choices": [("C", "C: H/D riêng, hình học + mòn (G10 L10..L13)"), ("A", "A: một bảng (G10 L11)")]}),
+        ("cam_clear_z", "Z an toàn chạy nhanh", "float", {"min": 2, "max": 200, "decimals": 1, "suffix": " mm"}),
+        ("cam_start_z", "Z sau G43 (bắt đầu)", "float", {"min": 5, "max": 300, "decimals": 1, "suffix": " mm"}),
+        ("cam_spoil_max", "Sâu tối đa vào tấm lót dưới phôi", "float", {"min": 0, "max": 20, "decimals": 2,
+                                                                          "suffix": " mm"}),
+        ("cam_clamp_w", "Kẹp mặc định: bề rộng", "float", {"min": 5, "max": 200, "decimals": 0, "suffix": " mm"}),
+        ("cam_clamp_overlap", "Kẹp mặc định: phần đè lên phôi", "float", {"max": 100, "decimals": 1,
+                                                                          "suffix": " mm"}),
+        ("cam_clamp_h", "Kẹp mặc định: cao hơn mặt phôi", "float", {"max": 200, "decimals": 1, "suffix": " mm"}),
+        ("cam_clamp_per_side", "Kẹp mặc định: số kẹp mỗi cạnh dài", "int", {"min": 1, "max": 6}),
+        ("cam_holder_d", "Đầu kẹp dao mặc định (dao chưa khai báo)", "float", {"min": 5, "max": 200,
+                                                                                "decimals": 0, "suffix": " mm"}),
+    ]
+
+    def _build_post(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        note = QLabel("Post-processor sinh G-code cho máy Fanuc. Sau mỗi lần chạy thử trên máy thật (trang Sản xuất "
+                      "> «Chạy thử trên máy»), chỉnh các mục dưới đây cho khớp máy và tăng «Phiên bản post» để "
+                      "truy vết. Chỉ áp dụng cho chương trình sinh mới.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#7c2d12; background:#fff7ed; padding:6px; border-radius:4px;")
+        lay.addWidget(note)
+        self.lb_post_status = QLabel()
+        self.lb_post_status.setStyleSheet("font-weight:600; color:#1d4ed8;")
+        lay.addWidget(self.lb_post_status)
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        inner = QWidget()
+        form = QFormLayout(inner)
+        self.post_widgets: dict[str, QWidget] = {}
+        for key, label, kind, opt in self.POST_FIELDS:
+            if kind in ("int", "float"):
+                ed = _num_widget(kind, opt)
+            elif kind == "bool":
+                ed = QCheckBox()
+            elif kind == "choice":
+                ed = QComboBox()
+                for v, t in opt["choices"]:
+                    ed.addItem(t, v)
+            else:
+                ed = QLineEdit()
+            self.post_widgets[key] = ed
+            form.addRow(label, ed)
+        sa.setWidget(inner)
+        lay.addWidget(sa, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(_btn("Lưu cài đặt post && an toàn", self.save_post, True))
+        lay.addLayout(row)
+        return w
+
+    def _load_post(self) -> None:
+        from ..cam.trial import post_status
+        for key, _label, kind, _opt in self.POST_FIELDS:
+            ed = self.post_widgets[key]
+            v = self.db.get_setting(key, "")
+            if kind == "int":
+                ed.setValue(int(float(v or 0)))
+            elif kind == "float":
+                ed.setValue(float(v or 0))
+            elif kind == "bool":
+                ed.setChecked(v in ("1", "true", "True"))
+            elif kind == "choice":
+                i = ed.findData(v)
+                ed.setCurrentIndex(max(0, i))
+            else:
+                ed.setText(v)
+        self.lb_post_status.setText(post_status(self.db))
+
+    def save_post(self) -> bool:
+        vals = {}
+        for key, _label, kind, _opt in self.POST_FIELDS:
+            ed = self.post_widgets[key]
+            if kind == "int":
+                vals[key] = str(ed.value())
+            elif kind == "float":
+                vals[key] = f"{ed.value():g}"
+            elif kind == "bool":
+                vals[key] = "1" if ed.isChecked() else "0"
+            elif kind == "choice":
+                vals[key] = ed.currentData()
+            else:
+                vals[key] = ed.text().strip()
+        if not vals["post_safe_line"]:
+            QMessageBox.warning(self, "Thiếu dữ liệu", "Dòng khởi tạo an toàn không được để trống.")
+            return False
+        if float(vals["cam_start_z"]) <= float(vals["cam_clear_z"]):
+            QMessageBox.warning(self, "Sai dữ liệu", "Z bắt đầu phải lớn hơn Z an toàn.")
+            return False
+        for k, v in vals.items():
+            self.db.set_setting(k, v)
+        info_box(self, "Đã lưu", "Đã lưu cài đặt post Fanuc và an toàn CAM.\n"
+                                 "Chương trình đã sinh trước đây không tự thay đổi - phát lệnh lại để áp dụng.")
+        return True
+
+    # ------------------------------------------------------------------ đồng bộ bù dao
+    def import_offsets(self, path: Optional[str] = None, confirm_apply: bool = True) -> Optional[list]:
+        from PySide6.QtWidgets import QFileDialog
+        from ..cam.offsets import apply_offsets, parse_offsets
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Chọn file bù dao xuất từ máy Fanuc", "",
+                                                  "File NC/TXT (*.nc *.NC *.txt *.TXT *.tap *.*)")
+        if not path:
+            return None
+        try:
+            with open(path, encoding="ascii", errors="replace") as fh:
+                table = parse_offsets(fh.read(), self.db.get_setting("fanuc_offset_memory", "C"))
+        except OSError as e:
+            error_box(self, "Không đọc được file", e)
+            return None
+        if table.empty:
+            QMessageBox.warning(self, "Không có dữ liệu", "File không có dòng G10 bù dao nào.")
+            return None
+        changes, notes = apply_offsets(self.db, table, dry_run=True)
+        msg = "\n".join(c.text() for c in changes[:40]) or "Không có giá trị nào thay đổi."
+        if notes:
+            msg += "\n\nGhi chú:\n" + "\n".join(notes[:20])
+        if confirm_apply and not confirm(self, "Cập nhật bù dao từ máy", msg + "\n\nCập nhật thư viện dao?"):
+            return None
+        changes, _ = apply_offsets(self.db, table)
+        self.tools_tab.refresh()
+        return changes
+
+    def export_offsets(self, path: Optional[str] = None) -> Optional[str]:
+        from PySide6.QtWidgets import QFileDialog
+        from ..cam.offsets import export_g10
+        from ..cam.tooling import load_tools
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Lưu chương trình nạp bù dao", "O9100_BU_DAO.NC",
+                                                  "File NC (*.NC)")
+        if not path:
+            return None
+        text = export_g10(load_tools(self.db), self.db.get_setting("fanuc_offset_memory", "C"))
+        with open(path, "wb") as fh:
+            fh.write(text.replace("\n", "\r\n").encode("ascii"))
+        info_box(self, "Đã xuất", f"Đã lưu chương trình bù dao:\n{path}\n\nChạy trên máy rồi kiểm tra lại bảng "
+                                  "OFFSET. Dao chưa có giá trị H bị bỏ qua.")
+        return path
+
     # ------------------------------------------------------------------ kiểm tra danh mục
     def _machine_can_delete(self, row: dict) -> Optional[str]:
         n = self.db.q1("SELECT COUNT(*) n FROM production_jobs WHERE machine_id=?", (row["id"],))["n"]
@@ -683,3 +867,4 @@ class SettingsPage(QWidget):
         self.machines_tab.refresh()
         self.tools_tab.refresh()
         self.materials_tab.refresh()
+        self._load_post()

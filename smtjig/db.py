@@ -285,6 +285,21 @@ CREATE TABLE IF NOT EXISTS expenses (
     po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL,
     note TEXT DEFAULT ''
 );
+
+-- Nhật ký chạy thử chương trình trên máy thật (để chỉnh post-processor)
+CREATE TABLE IF NOT EXISTS cam_trials (
+    id INTEGER PRIMARY KEY,
+    cam_program_id INTEGER REFERENCES cam_programs(id) ON DELETE SET NULL,
+    program_no INTEGER,
+    machine_id INTEGER REFERENCES machines(id),
+    tried_at TEXT NOT NULL,
+    operator TEXT DEFAULT '',
+    result TEXT NOT NULL DEFAULT 'ok',      -- ok / adjust / fail
+    alarm TEXT DEFAULT '',                  -- số alarm Fanuc nếu có
+    issues TEXT DEFAULT '',
+    actions TEXT DEFAULT '',
+    post_version TEXT DEFAULT ''
+);
 """
 
 DEFAULT_SETTINGS: dict[str, str] = {
@@ -315,6 +330,41 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "sched_group_window_days": "2",
     "qc_minutes_base": "20",
     "qc_minutes_per_set": "10",
+    # --- CAM: an toàn & kiểm tra chương trình
+    "cam_clear_z": "10",                # Z an toàn chạy nhanh (tăng nếu đồ kẹp cao)
+    "cam_start_z": "50",                # Z sau G43
+    "cam_spoil_max": "1.5",             # sâu tối đa được phép ăn vào tấm lót dưới phôi (mm)
+    "cam_clamp_w": "30",                # đồ kẹp mặc định: rộng (mm, dọc cạnh phôi)
+    "cam_clamp_overlap": "8",           # phần đè lên phôi (mm)
+    "cam_clamp_h": "15",                # cao hơn mặt trên phôi (mm)
+    "cam_clamp_per_side": "2",          # số kẹp trên mỗi cạnh dài
+    "cam_holder_d": "32",               # đường kính đầu kẹp dao khi dao chưa khai báo
+    # --- post-processor Fanuc (chỉnh theo kết quả chạy thử trên máy thật)
+    "post_line_numbers": "0",           # 1 = đánh số N
+    "post_n_step": "10",
+    "post_decimal": "point",            # point: Z50.  /  full: Z50.0
+    "post_home": "G28",                 # G28 (G91 G28 Z0.) / G53 (G53 G00 Z0.)
+    "post_m01": "1",                    # M01 giữa các dao
+    "post_preselect": "0",              # 1 = gọi trước dao kế tiếp (T.. sau M06)
+    "post_end_y_home": "1",             # 1 = cuối chương trình về Y0 để lấy phôi
+    "post_end_code": "M30",
+    "post_safe_line": "G21 G17 G40 G49 G80 G90",
+    "post_version": "1",                # tăng khi sửa post, ghi vào header để truy vết
+    "fanuc_offset_memory": "C",         # C: G10 L10/L11/L12/L13 ; A: G10 L11 P.. R..
+}
+
+# Cột thêm sau (CSDL cũ được bổ sung khi mở) : bảng -> [(cột, kiểu)]
+MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "tools": [("h_no", "INTEGER DEFAULT 0"),            # số bù H (0 = theo số T)
+              ("d_no", "INTEGER DEFAULT 0"),            # số bù D (0 = theo số T)
+              ("h_offset", "REAL DEFAULT 0"),           # giá trị bù chiều dài H đo trên máy (mm)
+              ("d_offset", "REAL DEFAULT 0"),           # giá trị bù bán kính D trên máy (mm)
+              ("stickout", "REAL DEFAULT 0"),           # chiều dài dao nhô khỏi đầu kẹp (mm)
+              ("holder_d", "REAL DEFAULT 0"),           # đường kính đầu kẹp / đai ốc collet (mm)
+              ("machine_id", "INTEGER"),                # máy đang lắp dao (NULL = dùng chung)
+              ("synced_at", "TEXT")],                   # lần cuối đồng bộ bù dao với máy
+    "machines": [("g54_x", "REAL"), ("g54_y", "REAL"), ("g54_z", "REAL")],  # tọa độ máy của gốc G54
+    "cam_programs": [("clamps", "TEXT DEFAULT ''")],   # JSON vị trí đồ kẹp đã kiểm tra
 }
 
 
@@ -326,6 +376,7 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._seed()
 
     @property
@@ -378,6 +429,14 @@ class Database:
     def close(self) -> None:
         self.conn.close()
 
+    def _migrate(self) -> None:
+        for table, cols in MIGRATIONS.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for name, decl in cols:
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        self.conn.commit()
+
     # ------------------------------------------------------------ seed
     def _seed(self) -> None:
         if self.q1("SELECT 1 FROM settings LIMIT 1"):
@@ -417,6 +476,8 @@ class Database:
         ]
         self.conn.executemany(
             "INSERT INTO tools(t_no,name,kind,diameter,flutes,flute_length) VALUES(?,?,?,?,?,?)", tools)
+        # Giả định: dao nhô = lưỡi + 10 mm, đầu kẹp ER16 (đai ốc D32). Đo thật rồi sửa trong Cài đặt > Dao cụ.
+        self.conn.execute("UPDATE tools SET stickout=flute_length+10, holder_d=32")
         self.conn.executemany(
             "INSERT INTO machines(name,kind,controller,travel_x,travel_y,travel_z,max_rpm) VALUES(?,?,?,?,?,?,?)",
             [("CNC-01", "cnc_mill", "Fanuc", 800, 500, 400, 12000),

@@ -7,7 +7,7 @@
 
 ## Cấu trúc
 - `smtjig/workflow.py` — luồng tổng: nhận đơn → nạp Gerber → xác nhận kích thước linh kiện (tự học) → thiết kế sơ bộ → ước tính ngày giao → báo giá → duyệt → bóc tách/DXF/CNC/vật tư/PO/lịch máy → giao hàng.
-- `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
+- `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc (`fanuc.py` post cấu hình qua settings `post_*`, `verify.py` kiểm tra va chạm kẹp/chiều dài dao/quá chiều dày/hành trình, `offsets.py` đồng bộ bù dao G10, `trial.py` nhật ký chạy thử) · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
 - `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định.
 
 ## Kiểm tra
@@ -16,4 +16,4 @@
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Hạn chế đã biết
-Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.
+Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; va chạm đồ kẹp chỉ kiểm tra hình hộp (kẹp do người dùng khai báo), chưa mô phỏng bóc vật liệu; post Fanuc chưa được xác nhận trên máy thật (ghi nhật ký chạy thử); thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.

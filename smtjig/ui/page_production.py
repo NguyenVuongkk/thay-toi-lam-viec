@@ -304,6 +304,11 @@ class ProductionPage(QWidget):
         bar2.addWidget(QLabel("Chương trình CNC:"))
         bar2.addWidget(make_button("Mở chương trình CNC", self.open_program, "Mở thư mục chứa file .NC của việc đang chọn"))
         bar2.addWidget(make_button("Xem đường chạy dao", self.show_backplot, "Hình mô phỏng đường chạy dao nhìn từ trên"))
+        bar2.addWidget(make_button("Mô phỏng 2D/3D && kiểm tra", self.open_simulator,
+                                   "Xem đường chạy dao 2D/3D, kiểm tra va chạm kẹp, chiều dài dao, "
+                                   "quá chiều dày phôi, vượt hành trình máy"))
+        bar2.addWidget(make_button("Chạy thử trên máy", self.open_trial,
+                                   "Quy trình chạy thử + ghi nhật ký kết quả trên máy thật để chỉnh post"))
         bar2.addWidget(make_button("Sao chép file NC ra USB/thư mục...", self.copy_nc,
                                    "Chép file .NC của các việc đang chọn (hoặc cả máy nếu không chọn)"))
         bar2.addStretch(1)
@@ -603,6 +608,45 @@ class ProductionPage(QWidget):
                         "Nét liền xanh: dao cắt • Nét đứt đỏ: chạy dao nhanh (G00) • Khung đen: phôi. "
                         "Gốc X0 Y0 ở góc dưới-trái phôi.").exec()
         return png
+
+    def simulator_dialog(self, j: dict):
+        from ..cam.tooling import load_machine
+        from .toolpath_view import ToolpathDialog
+        p = self._program_of(j)
+        if not p:
+            return None
+        text = p.read_text(encoding="utf-8", errors="replace")
+        dims = stock_from_gcode(text) or (float(j.get("stock_x") or 0), float(j.get("stock_y") or 0))
+        machine = load_machine(self.db, j.get("machine_id")) if j.get("machine_kind") == "cnc_mill" else None
+        title = f"{j.get('program')} {j.get('part_no') or ''} {j.get('side_name') or ''}".strip()
+        return ToolpathDialog(self.db, text, dims[0] or 200, dims[1] or 150, float(j.get("thickness") or 0),
+                              machine, title, j.get("cam_program_id"), self)
+
+    def open_simulator(self):
+        j = self._need_job()
+        if not j:
+            return None
+        try:
+            dlg = busy(lambda: self.simulator_dialog(j))
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không mô phỏng được", e)
+            return None
+        if dlg:
+            dlg.exec()
+        return dlg
+
+    def open_trial(self):
+        from .toolpath_view import TrialDialog
+        j = self._need_job()
+        if not j:
+            return None
+        if not j.get("cam_program_id"):
+            info_box(self, "Không có chương trình", "Chọn một việc gia công có chương trình CNC.")
+            return None
+        dlg = TrialDialog(self.db, j.get("cam_program_id"), j.get("program_no"), j.get("machine_id"),
+                          f"{j.get('program')} {j.get('part_no') or ''}", self)
+        dlg.exec()
+        return dlg
 
     def nc_files_to_copy(self) -> list[Path]:
         rows = self.table.selected_rows() or [j for j in self.jobs if j["status"] != "done"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 import tarfile
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -15,44 +16,12 @@ from typing import Iterable, Optional
 
 from smtjig.models import BoardData, Component, Hole, Pad, Point, Polygon
 
-from .excellon import looks_like_excellon, parse_excellon, plated_from_name
+from .excellon import parse_excellon
 from .gerber import GerberLayer, looks_like_gerber, parse_gerber
-from .pnp import looks_like_bom, looks_like_pnp, parse_bom, parse_pnp
-
-ROLES = ("outline", "top_copper", "bottom_copper", "top_paste", "bottom_paste", "top_silk",
-         "bottom_silk", "top_mask", "bottom_mask", "drill_pth", "drill_npth", "drill", "pnp",
-         "bom", "photo", "odb", "ipc2581", "unknown")
-
-PHOTO_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"}
-TABLE_EXT = {".csv", ".txt", ".tsv", ".xlsx", ".xlsm", ".xls", ".pos", ".mnt", ".mnb", ".tab", ".lst"}
-
-EXT_ROLE: dict[str, str] = {
-    ".gko": "outline", ".gm1": "outline", ".gml": "outline", ".gm": "outline", ".gmb": "outline",
-    ".oln": "outline", ".dim": "outline", ".outline": "outline", ".boardoutline": "outline",
-    ".gtl": "top_copper", ".gbl": "bottom_copper", ".cmp": "top_copper", ".sol": "bottom_copper",
-    ".top": "top_copper", ".bot": "bottom_copper",
-    ".gtp": "top_paste", ".gbp": "bottom_paste", ".crc": "top_paste", ".crs": "bottom_paste",
-    ".tsp": "top_paste", ".bsp": "bottom_paste",
-    ".gto": "top_silk", ".gbo": "bottom_silk", ".plc": "top_silk", ".pls": "bottom_silk",
-    ".gts": "top_mask", ".gbs": "bottom_mask", ".stc": "top_mask", ".sts": "bottom_mask",
-    ".drl": "drill", ".xln": "drill", ".exc": "drill", ".drd": "drill", ".nc": "drill",
-    ".tap": "drill", ".dri": "drill",
-    ".pos": "pnp", ".mnt": "pnp", ".mnb": "pnp",
-}
-
-KICAD_LAYER: dict[str, str] = {
-    "edge_cuts": "outline", "edge.cuts": "outline",
-    "f_cu": "top_copper", "f.cu": "top_copper", "b_cu": "bottom_copper", "b.cu": "bottom_copper",
-    "f_paste": "top_paste", "f.paste": "top_paste", "b_paste": "bottom_paste", "b.paste": "bottom_paste",
-    "f_silks": "top_silk", "f.silks": "top_silk", "f_silkscreen": "top_silk", "f.silkscreen": "top_silk",
-    "b_silks": "bottom_silk", "b.silks": "bottom_silk", "b_silkscreen": "bottom_silk",
-    "b.silkscreen": "bottom_silk",
-    "f_mask": "top_mask", "f.mask": "top_mask", "b_mask": "bottom_mask", "b.mask": "bottom_mask",
-}
-
-GERBER_ROLES = {"outline", "top_copper", "bottom_copper", "top_paste", "bottom_paste",
-                "top_silk", "bottom_silk", "top_mask", "bottom_mask"}
-DRILL_ROLES = {"drill", "drill_pth", "drill_npth"}
+from .identify import (DRILL_ROLES, GERBER_ROLES, INFO_GERBER_ROLES, NC_ROLES, ROLE_LABELS,  # noqa: F401
+                       ROLES, identify_layer, identify_layers)
+from .identify import TABLE_EXT, read_head as _read_head
+from .pnp import looks_like_bom, parse_bom, parse_pnp
 
 
 # ---------------------------------------------------------------- gom file
@@ -95,10 +64,19 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
                 dest.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(p) as z:
                     for info in z.infolist():
-                        nm = info.filename
-                        if info.is_dir() or nm.startswith("/") or ".." in Path(nm).parts:
+                        nm = _zip_name(info).replace("\\", "/")
+                        parts = Path(nm).parts
+                        if info.is_dir() or nm.startswith("/") or ".." in parts or not parts \
+                                or re.match(r"^[A-Za-z]:", nm):
                             continue
-                        z.extract(info, dest)
+                        q = dest.joinpath(*(re.sub(r'[<>:"|?*\x00-\x1f]', "_", x).rstrip(" .") or "_"
+                                             for x in parts))
+                        q.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            with z.open(info) as src, open(q, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                        except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, OSError):
+                            q.unlink(missing_ok=True)      # mục hỏng / có mật khẩu: bỏ qua, giữ các file khác
                 for q in sorted(dest.rglob("*")):
                     if q.is_file() and "__MACOSX" not in q.parts and not q.name.startswith("."):
                         add(q, depth + 1)
@@ -119,6 +97,24 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
     return uniq
 
 
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    """Tên file trong zip; zip tạo trên Windows Trung/Nhật/Việt không bật cờ UTF-8 nên Python đọc
+    nhầm thành cp437 ("╢е▓у.gbr") -> thử giải mã lại UTF-8, GBK, Shift-JIS."""
+    nm = info.filename
+    if info.flag_bits & 0x800 or nm.isascii():
+        return nm
+    try:
+        raw = nm.encode("cp437")
+    except UnicodeEncodeError:
+        return nm
+    for enc in ("utf-8", "gbk", "shift_jis", "cp1258"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return nm
+
+
 def _unique_name(base: Path, stem: str) -> str:
     name = re.sub(r"[^\w.-]", "_", stem) or "zip"
     i, cand = 1, name
@@ -126,149 +122,6 @@ def _unique_name(base: Path, stem: str) -> str:
         i += 1
         cand = f"{name}_{i}"
     return cand
-
-
-# ---------------------------------------------------------------- nhận diện lớp
-def _read_head(p: Path, n: int = 65536) -> str:
-    try:
-        with open(p, "rb") as f:
-            data = f.read(n)
-    except OSError:
-        return ""
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    return data.decode("utf-8", errors="replace")
-
-
-def _role_from_x2(text: str) -> Optional[str]:
-    m = re.search(r"TF\.FileFunction,([^*\r\n%]*)", text)
-    if not m:
-        return None
-    f = [x.strip().lower() for x in m.group(1).split(",")]
-    kind = f[0] if f else ""
-    side = ""
-    for x in f[1:]:
-        if x in ("top", "bot", "bottom"):
-            side = "top" if x == "top" else "bottom"
-    if kind == "profile":
-        return "outline"
-    if kind == "copper":
-        if not side:
-            return "unknown"
-        return f"{side}_copper"
-    if kind == "paste" and side:
-        return f"{side}_paste"
-    if kind == "legend" and side:
-        return f"{side}_silk"
-    if kind == "soldermask" and side:
-        return f"{side}_mask"
-    if kind == "nonplated":
-        return "drill_npth"
-    if kind == "plated":
-        return "drill_pth"
-    if kind in ("mixedplating",):
-        return "drill"
-    return None
-
-
-def _role_from_name(p: Path) -> Optional[str]:
-    stem = p.stem.lower()
-    name = p.name.lower()
-    m = re.search(r"(edge[._]cuts|[fb][._](?:cu|paste|silks|silkscreen|mask))$", stem)
-    if m:
-        return KICAD_LAYER.get(m.group(1).replace(".", "_"), KICAD_LAYER.get(m.group(1)))
-    n = re.sub(r"[^a-z0-9]", "", name)
-    side = "top" if re.search(r"(top|front|(^|[^a-z])f[._])", name) else \
-        "bottom" if re.search(r"(bot|bottom|back|(^|[^a-z])b[._])", name) else ""
-    if any(k in n for k in ("edgecut", "outline", "boardoutline", "profile", "keepout", "dimension")):
-        return "outline"
-    if "paste" in n or "cream" in n:
-        return f"{side}_paste" if side else None
-    if "silk" in n or "legend" in n or "overlay" in n:
-        return f"{side}_silk" if side else None
-    if "mask" in n or "resist" in n or "solderstop" in n:
-        return f"{side}_mask" if side else None
-    if ("copper" in n or "layer" in n or n.endswith("cu")) and side:
-        return f"{side}_copper"
-    return None
-
-
-def _drill_role(p: Path, text: str) -> str:
-    x2 = _role_from_x2(text)
-    if x2 in DRILL_ROLES:
-        return x2
-    pl = plated_from_name(p.name)
-    if pl is False:
-        return "drill_npth"
-    if pl is True:
-        return "drill_pth"
-    up = text.upper().replace(" ", "")
-    if "TYPE=NON_PLATED" in up and "TYPE=PLATED" not in up:
-        return "drill_npth"
-    if "TYPE=PLATED" in up and "NON_PLATED" not in up:
-        return "drill_pth"
-    return "drill"
-
-
-def identify_layer(p: Path) -> str:
-    """Vai trò của một file (xem ROLES)."""
-    p = Path(p)
-    ext = p.suffix.lower()
-    if ext in PHOTO_EXT:
-        return "photo"
-    if p.name.lower().endswith((".tgz", ".tar.gz")):
-        return "odb"
-    from .cad import is_ipc2581, is_odb_file
-    if is_odb_file(p):
-        return "odb"
-    if ext in (".xml", ".cvg", ".ipc") and is_ipc2581(p):
-        return "ipc2581"
-    if ext in (".xlsx", ".xlsm", ".xls"):
-        if looks_like_pnp(p) and not re.search(r"bom", p.name, re.I):
-            return "pnp"
-        return "bom"
-    text = _read_head(p)
-    if not text.strip():
-        return "unknown"
-    if looks_like_gerber(text):
-        x2 = _role_from_x2(text)
-        if x2 in DRILL_ROLES:
-            return x2                     # file khoan dạng Gerber X2
-        if x2:
-            return x2
-        r = _role_from_name(p)
-        if r:
-            return r
-        r = EXT_ROLE.get(ext)
-        if r in GERBER_ROLES:
-            return r
-        return "unknown"
-    if looks_like_excellon(text):
-        return _drill_role(p, text)
-    if ext in TABLE_EXT or ext == "":
-        try:
-            if ext in (".pos", ".mnt", ".mnb") or looks_like_pnp(p):
-                return "pnp"
-            if looks_like_bom(p):
-                return "bom"
-        except Exception:  # noqa: BLE001
-            pass
-    r = EXT_ROLE.get(ext)
-    if r in DRILL_ROLES:
-        return "drill"
-    return "unknown"
-
-
-def identify_layers(files: Iterable[Path | str]) -> dict[Path, str]:
-    """Nhận diện vai trò từng file: dựa trên X2 TF.FileFunction > tên KiCad > phần mở rộng."""
-    out: dict[Path, str] = {}
-    for f in files:
-        p = Path(f)
-        try:
-            out[p] = identify_layer(p)
-        except Exception:  # noqa: BLE001
-            out[p] = "unknown"
-    return out
 
 
 # ---------------------------------------------------------------- hình học
@@ -656,6 +509,14 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
     unknown_files = [p.name for p, r in roles.items() if r == "unknown"]
     if unknown_files:
         warns.append("Không nhận diện được file: " + ", ".join(unknown_files[:10]))
+    dup_files = [p.name for p, r in roles.items() if r == "duplicate"]
+    if dup_files:
+        warns.append("Bỏ qua file trùng / phiên bản cũ: " + ", ".join(dup_files[:10]))
+    for role in sorted(GERBER_ROLES - {"outline"}):
+        same = [p.name for p, r in roles.items() if r == role]
+        if len(same) > 1:
+            warns.append(f"Nhiều file cùng là {ROLE_LABELS.get(role, role)}: {', '.join(same[:5])} — "
+                         "đang dùng tất cả, cần kiểm tra lại")
 
     # ---- đường viền
     outline = build_outline(_load_gerbers(roles, "outline", warns), warns) \

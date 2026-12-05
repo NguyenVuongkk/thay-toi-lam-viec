@@ -186,6 +186,55 @@ def test_collect_and_identify(sample, tmp_path):
         "demo-NPTH.drl": "drill_npth", "demo-all-pos.csv": "pnp", "demo-BOM.csv": "bom"}
 
 
+def test_collect_zip_gbk_names_and_bad_member(tmp_path):
+    """Zip tạo trên Windows tiếng Trung (tên GBK, không cờ UTF-8) + 1 mục hỏng: vẫn lấy được tên đúng."""
+    import zipfile
+    zp = tmp_path / "cn.zip"
+    g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
+    names = ("顶层.gbr", "底层丝印.gbr", "Gerber/外形.gbr")
+    raw = [n.encode("gbk") for n in names]
+    ph = [b"%c" % (65 + i) * len(r) for i, r in enumerate(raw)]       # tên giữ chỗ ASCII cùng độ dài
+    with zipfile.ZipFile(zp, "w") as z:
+        for x in ph:
+            z.writestr(x.decode(), g)
+        z.writestr("ok.GTL", g)
+    data = zp.read_bytes()
+    for r, x in zip(raw, ph):                       # ghi byte GBK thô, không cờ UTF-8 (như WinRAR bản Trung)
+        data = data.replace(x, r)
+    zp.write_bytes(data)
+    files = collect_files([zp], tmp_path / "work")
+    names = sorted(p.name for p in files)
+    assert names == sorted(["顶层.gbr", "底层丝印.gbr", "外形.gbr", "ok.GTL"])
+    # mục hỏng (CRC sai) bị bỏ qua, các file khác vẫn giải nén
+    data = bytearray(zp.read_bytes())
+    i = data.find(g.encode()) + 5
+    data[i] ^= 0xFF
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(bytes(data))
+    files = collect_files([bad], tmp_path / "work2")
+    assert len(files) == 3 and all(p.suffix != ".zip" for p in files)
+
+
+def test_pnp_bom_cjk_headers(tmp_path):
+    """Tiêu đề cột tiếng Trung (UTF-8/GBK) và Nhật (Shift-JIS), giá trị mặt 顶层/底层, 表/裏."""
+    a = tmp_path / "a.csv"
+    a.write_text("位号,中心X(mm),中心Y(mm),层,旋转角度\nC1,10,20,顶层,90\nR1,12,20,底层,0\n", encoding="utf-8")
+    b = tmp_path / "b.csv"
+    b.write_bytes("位号,中心X,中心Y,层,角度\nC1,10.0,20.0,T,90\n".encode("gbk"))
+    c = tmp_path / "c.csv"
+    c.write_bytes("部品記号,X,Y,角度,実装面\nC1,10.0,20.0,90,表\nR1,1,2,0,裏\n".encode("shift_jis"))
+    assert [(x.ref, x.x, x.y, x.rotation, x.side) for x in parse_pnp(a)] == \
+        [("C1", 10.0, 20.0, 90.0, "top"), ("R1", 12.0, 20.0, 0.0, "bottom")]
+    assert [(x.ref, x.x, x.rotation) for x in parse_pnp(b)] == [("C1", 10.0, 90.0)]
+    assert [(x.ref, x.side) for x in parse_pnp(c)] == [("C1", "top"), ("R1", "bottom")]
+    m = tmp_path / "m.csv"
+    m.write_text('序号,位号,型号,封装,数量\n1,"C1,C2",100n,0603,2\n', encoding="utf-8")
+    assert parse_bom(m) == [{"refs": ["C1", "C2"], "value": "100n", "footprint": "0603", "part_number": "", "qty": 2}]
+    w = tmp_path / "w.csv"         # cp1252 (µ) không bị đọc nhầm thành GBK
+    w.write_bytes("Designator,Comment,Footprint,Quantity\nC1,10µF,0805,1\n".encode("cp1252"))
+    assert parse_bom(w)[0]["value"] == "10µF"
+
+
 def test_identify_by_extension_and_x2(tmp_path):
     g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
     names = {"board.GKO": "outline", "board.GTL": "top_copper", "board.GBP": "bottom_paste",

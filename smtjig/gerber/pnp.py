@@ -46,12 +46,35 @@ BOM_COLS: dict[str, list[str]] = {
 
 
 # ---------------------------------------------------------------- đọc bảng
+# tiêu đề cột tiếng Trung / Nhật (so khớp nguyên ô, sau khi bỏ đơn vị và dấu câu)
+_CJK_HDR = {
+    "位号": "designator", "元件": "designator", "元件位号": "designator", "标号": "designator", "器件": "designator",
+    "部品記号": "designator", "リファレンス": "designator", "回路記号": "designator", "シンボル": "designator",
+    "中心x": "midx", "中心y": "midy", "x坐标": "x", "y坐标": "y", "坐标x": "x", "坐标y": "y",
+    "旋转角度": "rotation", "旋转": "rotation", "角度": "rotation", "回転": "rotation", "回転角": "rotation",
+    "层": "layer", "层面": "layer", "面": "side", "実装面": "side", "封装": "footprint", "パッケージ": "footprint",
+    "数量": "qty", "用量": "qty", "型号": "value", "值": "value", "参数": "value", "规格": "value", "部品名": "value",
+    "料号": "partnumber", "物料编码": "partnumber", "部品番号": "partnumber",
+}
+
+
 def _decode(data: bytes) -> str:
     if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
         return data.decode("utf-16", errors="replace")
     if len(data) > 4 and data[1:2] == b"\x00" and data[3:4] == b"\x00":
         return data.decode("utf-16-le", errors="replace")
-    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    for enc in ("gbk", "shift_jis"):     # chỉ nhận khi đọc ra tiêu đề cột tiếng Trung/Nhật quen thuộc
+        try:
+            t = data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        if any(k in t[:3000] for k in _CJK_HDR if len(k) >= 2):
+            return t
+    for enc in ("cp1252", "latin-1"):
         try:
             return data.decode(enc)
         except UnicodeDecodeError:
@@ -121,6 +144,9 @@ def _norm(h: str) -> tuple[str, Optional[float]]:
     if m:
         unit = UNIT_MM[m.group(1)]
         hl = hl[:m.start()] + hl[m.end():]
+    cj = re.sub(r"[\s_\-:：()（）\[\]【】/]", "", hl)
+    if cj in _CJK_HDR:
+        hl = _CJK_HDR[cj]
     n = re.sub(r"[^a-z0-9]", "", hl)
     if n.endswith("mm") and n[:-2] in ("x", "y", "posx", "posy", "midx", "midy", "centerx", "centery"):
         unit, n = 1.0, n[:-2]
@@ -165,6 +191,12 @@ def _parse_len(s: str, factor: float) -> Optional[float]:
 
 def parse_side(v: str) -> Optional[str]:
     """Chuẩn hóa giá trị mặt: top/bottom."""
+    raw = v.strip()
+    if raw and not raw.isascii():           # tiếng Trung/Nhật/Việt: 顶层/底层, 表/裏, mặt trên/dưới
+        if any(k in raw for k in ("底", "背面", "裏", "下层", "dưới", "duoi")):
+            return "bottom"
+        if any(k in raw for k in ("顶", "正面", "表", "上层", "trên", "tren")):
+            return "top"
     s = re.sub(r"[^a-z0-9]", "", v.lower())
     if s in ("top", "t", "toplayer", "front", "f", "fcu", "component", "componentside",
              "comp", "1", "no", "n", "toplayers", "topside"):

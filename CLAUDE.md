@@ -20,7 +20,7 @@
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.
-- Build EXE: GitHub Actions `Build Windows EXE` (chạy tay qua `gh workflow run build-windows.yml --ref main`), có bước `--selftest` mở thử exe.
+- Build EXE: GitHub Actions `Build Windows EXE` — tự chạy khi `main` thay đổi (bỏ qua file .md), hoặc chạy tay (REST: `POST actions/workflows/build-windows.yml/dispatches`). Có bước `--selftest` mở thử exe; đạt thì nén `SMTJigManager-windows.zip` và **tự đăng lên Releases** (tag `build-YYYYMMDD-N`, giữ 10 bản; tag `v*` = bản chính thức). Link tải cố định: `releases/latest/download/SMTJigManager-windows.zip`. Build trên nhánh khác chỉ lưu artifact 7 ngày.
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Git

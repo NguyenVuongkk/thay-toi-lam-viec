@@ -21,5 +21,13 @@
 - Sau khi làm xong và test đạt: commit, push rồi **tự tạo pull request vào `main`** (người dùng đã cho phép sẵn, không cần hỏi lại). Nếu nhánh đã có pull request đang mở thì chỉ push để cập nhật.
 - **Tự gộp vào `main`, không chờ người dùng bảo**: khi có nhiều PR/nhánh mở, kiểm tra trùng lặp/xung đột giữa chúng; chỗ trùng chức năng thì chọn bản tối ưu hơn (đầy đủ hơn, nhiều test hơn) và chuyển phần hay của bản kia sang; chỗ chỉ cộng dồn thì giữ cả hai. Gộp vào nhánh tích hợp, chạy toàn bộ test đạt rồi mới merge vào `main` (merge commit để các PR con tự đóng là merged).
 
+## Quy tắc xưởng (người dùng yêu cầu — luôn giữ)
+- Chữ khắc trên jig cao tối thiểu **4.5 mm**, dùng **font 1 nét** (single-stroke, `design/engrave.py`), không khắc viền.
+- Jig SMT (pallet hàn sóng, carrier reflow, đỡ in kem) không yêu cầu tấm thép đè → **chỉ có tấm chính**, không chốt/kẹp/nam châm/vít/keo (`steel_cover`).
+- Bản vẽ: chỉ thể hiện linh kiện mặt sau (bottom); hình to nhất có thể, ít khoảng trống; ghi chú để khung nhỏ.
+- Chiều cao linh kiện "chưa chắc" → vẫn hỏi lại lần sau + khoét hốc sâu thêm (`comp_unsure_extra_z`).
+- Báo giá: lãi % ↔ đơn giá liên kết 2 chiều; phí giao hàng theo km + gấp/không gấp.
+- Màu/tên layer: người dùng có tiêu chuẩn riêng — CHƯA nhận được, hỏi lại trước khi sửa layer.
+
 ## Hạn chế đã biết
 Gerber chưa hỗ trợ %SR% (panel); %LPC% xử lý theo khung bao (xóa/cắt pad); STEP chưa dựng vát mép cửa sổ và chốt/bạc mua sẵn; ODB++ bỏ qua đối tượng cực âm; đo chiều cao trên ảnh cần ảnh chụp nghiêng và người dùng tự chấm đỉnh (`gerber/photo_align.py`, `ui/photo_align.py`); ODB++/IPC-2581 ở `gerber/cad.py`; va chạm đồ kẹp chỉ kiểm tra hình hộp (kẹp do người dùng khai báo), chưa mô phỏng bóc vật liệu; post Fanuc chưa được xác nhận trên máy thật (ghi nhật ký chạy thử); thông số cắt/giá phôi mặc định là giả định (đánh dấu `verified=0`, có cảnh báo) cho tới khi người dùng nhập số thật.

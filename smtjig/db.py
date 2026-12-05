@@ -361,7 +361,15 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "qc_buffer_days": "1",              # ngày dự phòng kiểm tra + đóng gói
     "assembly_workers": "1",
     "labor_cost_per_hour": "60000",
-    "default_margin": "0.35",           # lợi nhuận mục tiêu khi báo giá
+    "default_margin": "0.35",           # lợi nhuận mục tiêu khi báo giá (% trên giá bán)
+    # phí giao hàng = giá mở cửa (cho N km đầu) + đơn giá × số km vượt; tham khảo giá xe máy giao hàng
+    # (Ahamove Siêu Tốc / gói 4H, cuối 2025) — người dùng sửa theo đơn vị vận chuyển thực tế
+    "ship_normal_base": "24000",        # không gấp: giao trong ngày / 4 giờ
+    "ship_normal_base_km": "10",
+    "ship_normal_per_km": "4000",
+    "ship_express_base": "16000",       # gấp: hỏa tốc ~30-60 phút
+    "ship_express_base_km": "2",
+    "ship_express_per_km": "5500",
     "pins_make": "purchase",            # purchase / lathe : chốt định vị mua sẵn hay tự tiện
     "order_code_prefix": "DH",
     "po_code_prefix": "PO",
@@ -433,6 +441,9 @@ MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "cam_programs": [("clamps", "TEXT DEFAULT ''")],   # JSON vị trí đồ kẹp đã kiểm tra
     "materials": [("verified", "INTEGER DEFAULT 0")],       # 1 = giá/thông số cắt đã nhập số thật
     "production_jobs": [("actual_minutes", "REAL")],        # giờ máy thực tế (phút) cho cả việc
+    "customers": [("distance_km", "REAL DEFAULT 0")],       # khoảng cách giao hàng (km)
+    "orders": [("urgent_delivery", "INTEGER DEFAULT 0"),    # 1 = giao gấp (hỏa tốc)
+               ("delivery_km", "REAL")],                    # km giao cho đơn này (mặc định theo khách)
 }
 # ngưỡng kiểm tra quy tắc thiết kế (dfm_*)
 from .design.dfm import DFM_DEFAULTS as _DFM  # noqa: E402

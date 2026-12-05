@@ -124,6 +124,14 @@ def _unique_name(base: Path, stem: str) -> str:
     return cand
 
 
+_AUTO_REF = re.compile(r"^(?:LKC?\d+|\?T?\d+)$")
+
+
+def is_auto_ref(ref: str) -> bool:
+    """Ký hiệu do phần mềm tự đặt khi không có file PnP (LK12 / LKC3; bản cũ: ?12 / ?T3)."""
+    return bool(_AUTO_REF.match(ref or ""))
+
+
 # ---------------------------------------------------------------- hình học
 def _dist(a: Point, b: Point) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -686,7 +694,7 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
                 b = _pads_bbox(cl)
                 L, Wd = b[2] - b[0], b[3] - b[1]
                 k += 1
-                comps.append(Component(ref=f"?{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
+                comps.append(Component(ref=f"LK{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
                                        x=round((b[0] + b[2]) / 2, 4), y=round((b[1] + b[3]) / 2, 4),
                                        side=s, length=round(L, 3), width=round(Wd, 3)))
         # cụm lỗ PTH lớn -> linh kiện cắm giả
@@ -713,12 +721,12 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             dmax = max(pth[g].d for g in grp)
             L, Wd = max(xs) - min(xs) + dmax + 1.5, max(ys) - min(ys) + dmax + 1.5
             t += 1
-            comps.append(Component(ref=f"?T{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
+            comps.append(Component(ref=f"LKC{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
                                    x=round((max(xs) + min(xs)) / 2, 4), y=round((max(ys) + min(ys)) / 2, 4),
                                    side="top", length=round(L, 3), width=round(Wd, 3), is_tht=True))
         if comps:
             warns.append(f"Không có file PnP — đã tự gom {len(comps)} linh kiện từ pad/lỗ khoan "
-                         f"(ref '?n'), cần người dùng xác nhận")
+                         "(ký hiệu LK… = linh kiện dán, LKC… = linh kiện cắm, do phần mềm tự đặt), cần người dùng xác nhận")
 
     board.components = comps
     return _finish_board(board, warns, db)
@@ -836,7 +844,7 @@ def _finish_board(board: BoardData, warns: list[str], db) -> BoardData:
     # ---- linh kiện cắm: nhận theo lỗ PTH trong footprint, dời tâm về tâm cụm lỗ
     recentered = []
     for c in comps:
-        if c.ref.startswith("?"):
+        if is_auto_ref(c.ref):
             continue
         side_pads = [p for p in board.pads if p.side == c.side]
         if not c.is_tht:

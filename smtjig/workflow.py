@@ -108,12 +108,20 @@ def load_board(db: Database, order_id: int) -> Optional[BoardData]:
 
 
 def set_component_dims(db: Database, order_id: int, package: str, length: float, width: float,
-                       height: float, is_tht: bool = False, part_number: str = "") -> int:
+                       height: float, is_tht: bool = False, part_number: str = "", sure: bool = True,
+                       lib_dims: Optional[tuple[float, float, float]] = None) -> int:
     """Người dùng xác nhận kích thước 1 loại package -> học vào thư viện + cập nhật mọi linh kiện cùng
-    package trên bảng mạch của đơn. Trả số linh kiện được cập nhật."""
-    from .library.components import ComponentLibrary
+    package trên bảng mạch của đơn. Trả số linh kiện được cập nhật.
+
+    sure=False ("chưa chắc"): thư viện nhớ giá trị làm gợi ý nhưng lần sau VẪN hỏi lại (tô vàng),
+    và khi thiết kế hốc tránh được khoét sâu thêm `comp_unsure_extra_z` cho an toàn.
+    lib_dims: (L, W, H) ghi vào thư viện nếu khác giá trị trên bảng mạch (VD bao lớn nhất khi nhiều
+    tên package như R_0805/C_0805 dùng chung một mục thư viện)."""
+    from .library.components import CONF_TENTATIVE, ComponentLibrary
     lib = ComponentLibrary(db)
-    lib.learn(package, length, width, height, is_tht=is_tht, part_number=part_number or None, source="manual")
+    src = "manual" if sure else "tentative"
+    lL, lW, lH = lib_dims or (length, width, height)
+    lib.learn(package, lL, lW, lH, is_tht=is_tht, part_number=part_number or None, source=src)
     board = load_board(db, order_id)
     if board is None:
         return 0
@@ -121,7 +129,7 @@ def set_component_dims(db: Database, order_id: int, package: str, length: float,
     for c in board.components:
         if c.package == package:
             c.length, c.width, c.height, c.is_tht = float(length), float(width), float(height), bool(is_tht)
-            c.dims_source, c.dims_confidence = "manual", 1.0
+            c.dims_source, c.dims_confidence = src, (1.0 if sure else CONF_TENTATIVE)
             n += 1
     save_board(db, order_id, board)
     return n
@@ -206,9 +214,13 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
     machining_cost = mach_min / 60 * float(rate)
     assembly_cost = asm_min * f_asm / 60 * labor
     design_cost = 2 * labor  # 2 giờ kỹ sư kiểm tra/hoàn thiện bản vẽ
-    total_cost = material_cost + machining_cost + assembly_cost + design_cost
+    o_row = O.get_order(db, order_id)
+    urgent = bool(o_row.get("urgent_delivery"))
+    km = order_delivery_km(db, order_id)
+    ship_cost = shipping_cost(db, km, urgent)
+    total_cost = material_cost + machining_cost + assembly_cost + design_cost + ship_cost
     margin = float(db.get_setting("default_margin", "0.35"))
-    unit_price = math.ceil(total_cost / max(1e-6, 1 - margin) / sets / 10000) * 10000
+    unit_price = price_from_margin(total_cost, margin, sets)
 
     req = o.get("requested_date")
     dd: date = est["delivery_date"]
@@ -233,6 +245,9 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
         "machining_cost": round(machining_cost),
         "assembly_cost": round(assembly_cost),
         "design_cost": round(design_cost),
+        "shipping_cost": round(ship_cost),
+        "delivery_km": km,
+        "urgent_delivery": urgent,
         "total_cost": round(total_cost),
         "suggested_unit_price": unit_price,
         "delivery_date": dd,
@@ -250,6 +265,50 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
     }
     O._log(db, order_id, f"Ước tính: gia công {mach_min / 60:.1f} giờ, có thể giao {dd:%d/%m/%Y}")
     return result
+
+
+# ------------------------------------------------------------------ giao hàng & giá/lãi
+def shipping_cost(db: Database, km: float, urgent: bool = False) -> float:
+    """Phí giao hàng 1 chuyến: giá mở cửa cho N km đầu + đơn giá × km vượt, làm tròn lên 1.000 đ."""
+    km = max(0.0, float(km or 0))
+    if km <= 0:
+        return 0.0
+    k = "ship_express" if urgent else "ship_normal"
+    base = float(db.get_setting(f"{k}_base", "0") or 0)
+    base_km = float(db.get_setting(f"{k}_base_km", "0") or 0)
+    per_km = float(db.get_setting(f"{k}_per_km", "0") or 0)
+    return float(math.ceil((base + max(0.0, km - base_km) * per_km) / 1000) * 1000)
+
+
+def order_delivery_km(db: Database, order_id: int) -> float:
+    """Km giao của đơn: lấy theo đơn nếu đã nhập, không thì theo khách hàng."""
+    r = db.q1("SELECT o.delivery_km, c.distance_km FROM orders o LEFT JOIN customers c ON c.id=o.customer_id "
+              "WHERE o.id=?", (order_id,))
+    if not r:
+        return 0.0
+    v = r["delivery_km"] if r["delivery_km"] is not None else r["distance_km"]
+    return float(v or 0)
+
+
+def set_delivery(db: Database, order_id: int, km: float, urgent: bool, save_to_customer: bool = True) -> None:
+    """Lưu km + mức gấp cho đơn; đồng thời nhớ km cho khách hàng (lần sau tự điền)."""
+    db.update("orders", order_id, delivery_km=float(km), urgent_delivery=int(bool(urgent)))
+    if save_to_customer:
+        r = db.q1("SELECT customer_id FROM orders WHERE id=?", (order_id,))
+        if r and r["customer_id"]:
+            db.update("customers", r["customer_id"], distance_km=float(km))
+
+
+def price_from_margin(total_cost: float, margin: float, sets: int, round_to: int = 10000) -> float:
+    """Đơn giá/bộ từ giá vốn cả đơn và lãi (% trên giá bán, 0..<1), làm tròn lên `round_to`."""
+    raw = float(total_cost) / max(1e-6, 1 - float(margin)) / max(1, int(sets))
+    return float(math.ceil(raw / round_to) * round_to) if round_to else raw
+
+
+def margin_from_price(total_cost: float, unit_price: float, sets: int) -> float:
+    """Lãi (% trên giá bán, dạng 0..1) khi bán `unit_price`/bộ. Âm = lỗ."""
+    revenue = float(unit_price) * max(1, int(sets))
+    return (revenue - float(total_cost)) / revenue if revenue > 0 else 0.0
 
 
 def make_quotation_pdf(db: Database, order_id: int, estimate: dict, unit_price: Optional[float] = None,

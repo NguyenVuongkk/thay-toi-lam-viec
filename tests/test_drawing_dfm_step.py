@@ -116,7 +116,7 @@ def test_dfm_detects_problems(board):
 def test_dfm_pin_clearance(board):
     from smtjig.design.dfm import check_design
     from smtjig.design.generator import generate_design
-    d = generate_design(board, "wave_pallet", "DH-Z")
+    d = generate_design(board, "wave_pallet", "DH-Z", params={"steel_cover": True})  # có chốt khi có tấm thép đè
     assert not [i for i in check_design(d) if i.rule == "pin_clear"]
     bad = check_design(d, overrides={"dfm_pin_clear_min": 0.2, "dfm_pin_clear_max": 0.3})
     assert any(i.rule == "pin_clear" for i in bad)

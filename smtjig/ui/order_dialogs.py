@@ -19,14 +19,14 @@ from .. import workflow as W
 from ..db import Database
 from ..models import JIG_TYPES, ORDER_STATUSES, FILE_KINDS, BoardData, JigDesign
 from .common import DataTable, busy, error_box, fmt_dt, fmt_minutes, money
-from .order_widgets import BoardView, ImageViewer, StepBar, TaskRunner, hint, kpi, make_table
+from .order_widgets import BoardView, ImageViewer, JigParamSketch, StepBar, TaskRunner, hint, kpi, make_table
 from .style import set_kind
 
 TAB_INFO, TAB_BOARD, TAB_DESIGN, TAB_QUOTE, TAB_RELEASE, TAB_DELIVERY = range(6)
 EDITABLE_BOARD = ("quoting", "design_review")
 DIMS_SOURCE = {"library": "Thư viện", "estimated": "Ước lượng", "manual": "Nhập tay", "unknown": "Chưa rõ",
                "builtin": "Thư viện", "learned": "Đã học", "cad": "File CAD",
-               "photo": "Đo trên ảnh", "": ""}
+               "photo": "Đo trên ảnh", "tentative": "Tạm (chưa chắc)", "": ""}
 MAKE_NAMES = {"cnc": "Gia công CNC", "lathe": "Tiện", "purchase": "Mua sẵn"}
 PHOTO_EXT = (".jpg", ".jpeg", ".png", ".bmp")
 
@@ -166,11 +166,17 @@ class NewOrderDialog(QDialog):
         self.c_email = QLineEdit()
         self.c_address = QLineEdit()
         self.c_tax = QLineEdit()
+        self.c_km = QDoubleSpinBox()
+        self.c_km.setRange(0, 5000)
+        self.c_km.setDecimals(1)
+        self.c_km.setSuffix(" km")
+        self.c_km.setToolTip("Khoảng cách từ xưởng tới khách — dùng tính phí giao hàng khi báo giá")
         cf.addRow("Người liên hệ", self.c_contact)
         cf.addRow("Điện thoại", self.c_phone)
         cf.addRow("Email", self.c_email)
         cf.addRow("Địa chỉ", self.c_address)
         cf.addRow("Mã số thuế", self.c_tax)
+        cf.addRow("Khoảng cách giao hàng", self.c_km)
         v.addWidget(self.contact_box)
 
         bb = QDialogButtonBox()
@@ -189,6 +195,7 @@ class NewOrderDialog(QDialog):
         for w, k in ((self.c_contact, "contact"), (self.c_phone, "phone"), (self.c_email, "email"),
                      (self.c_address, "address"), (self.c_tax, "tax_code")):
             w.setText((c or {}).get(k) or "")
+        self.c_km.setValue(float((c or {}).get("distance_km") or 0))
 
     @property
     def thickness(self) -> float:
@@ -200,7 +207,7 @@ class NewOrderDialog(QDialog):
                     requested_date=self.req.value(), notes=self.notes.toPlainText().strip(),
                     contact=self.c_contact.text().strip(), phone=self.c_phone.text().strip(),
                     email=self.c_email.text().strip(), address=self.c_address.text().strip(),
-                    tax_code=self.c_tax.text().strip())
+                    tax_code=self.c_tax.text().strip(), distance_km=self.c_km.value())
 
     def create(self) -> None:
         vals = self.values()
@@ -370,32 +377,70 @@ def start_new_order(parent: QWidget, db: Database, opener: Callable[..., Any]) -
 # Xác nhận kích thước linh kiện
 # =====================================================================================
 class ComponentDimsDialog(QDialog):
-    """Nhập L/W/H/THT theo package -> set_component_dims (thư viện tự học)."""
+    """Nhập L/W/H/THT theo package -> set_component_dims (thư viện tự học).
 
-    COLS = ["Package", "SL", "Ví dụ", "Dài L (mm)", "Rộng W (mm)", "Cao H (mm)", "Cắm (THT)", "Nguồn hiện tại",
-            "Mã linh kiện (MPN)"]
+    Bên phải có hình bảng mạch: chọn dòng -> linh kiện cùng package sáng lên trên hình;
+    nhấp vào linh kiện trên hình -> dòng package tương ứng sáng lên trong bảng."""
+
+    COLS = ["Package", "SL", "Ví dụ", "Dài L (mm)", "Rộng W (mm)", "Cao H (mm)", "Cắm (THT)", "Chưa chắc",
+            "Nguồn hiện tại", "Mã linh kiện (MPN)"]
+    C_THT, C_UNSURE, C_SRC, C_MPN = 6, 7, 8, 9
 
     def __init__(self, db: Database, order_id: int, board: BoardData, only: Optional[list[str]] = None, parent=None):
         super().__init__(parent)
         self.db, self.order_id, self.board = db, order_id, board
         self.only = only
         self.updated = 0
+        self.rows: list[dict] = []
+        self._focus_ref: Optional[str] = None
         self.setWindowTitle("Xác nhận kích thước linh kiện")
-        self.resize(1050, 560)
+        self.resize(1500, 760)
         v = QVBoxLayout(self)
         v.addWidget(hint(
             "Nhập kích thước <b>thân</b> linh kiện cho từng loại package (đã điền sẵn giá trị ước lượng). "
             "L = dài theo trục X khi góc 0°, W = rộng, H = cao tính từ mặt bảng mạch. "
             "Tích <b>Cắm (THT)</b> nếu là linh kiện chân cắm xuyên lỗ.<br>"
-            "<b>Thư viện tự học:</b> kích thước bạn nhập được lưu vào Thư viện linh kiện — lần sau gặp package "
-            "này ở bất kỳ đơn nào, phần mềm tự áp dụng và không hỏi lại."))
+            "<b>Tìm linh kiện:</b> chọn một dòng → linh kiện đó sáng <span style='background:#facc15'>&nbsp;vàng"
+            "&nbsp;</span> trên hình; nhấp vào linh kiện trên hình → dòng tương ứng sáng lên. Lăn chuột để phóng to.<br>"
+            "<b>Không chắc chiều cao?</b> Tích <b>Chưa chắc</b>: phần mềm nhớ giá trị làm gợi ý nhưng lần sau "
+            "<u>vẫn hỏi lại</u>, và khi thiết kế tự khoét hốc sâu thêm cho an toàn. Chỉ bỏ tích khi đã đo "
+            "thực tế hoặc tra datasheet.<br>"
+            "<b>Lỡ học sai?</b> Mở lại hộp này (tích “Hiện tất cả package”) hoặc trang <b>Thư viện linh kiện</b>, "
+            "sửa số rồi lưu — giá trị mới ghi đè giá trị cũ cho mọi đơn sau."))
+        top = QHBoxLayout()
         self.show_all = QCheckBox("Hiện tất cả package (kể cả đã có kích thước tin cậy)")
         self.show_all.toggled.connect(self._fill)
-        v.addWidget(self.show_all)
+        top.addWidget(self.show_all)
+        top.addSpacing(16)
+        self.auto_zoom = QCheckBox("Tự phóng tới linh kiện khi chọn dòng")
+        self.auto_zoom.setChecked(True)
+        top.addWidget(self.auto_zoom)
+        top.addStretch(1)
+        v.addLayout(top)
+
+        split = QSplitter(Qt.Horizontal)
         self.table = QTableWidget()
         _set_table(self.table, self.COLS)
         self.table.setAlternatingRowColors(False)
-        v.addWidget(self.table, 1)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setStyleSheet("QTableWidget::item:selected{background:#facc15;color:#111827;}")
+        self.table.currentCellChanged.connect(lambda r, *_: self._row_selected(r))
+        split.addWidget(self.table)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        self.board_view = BoardView()
+        self.board_view.component_clicked.connect(self._component_clicked)
+        rv.addWidget(self.board_view, 1)
+        self.sel_info = QLabel("Chọn một dòng hoặc nhấp vào linh kiện trên hình.")
+        self.sel_info.setWordWrap(True)
+        self.sel_info.setStyleSheet("padding:4px;color:#374151;")
+        rv.addWidget(self.sel_info)
+        split.addWidget(right)
+        split.setSizes([860, 600])
+        v.addWidget(split, 1)
+
         bb = QDialogButtonBox()
         ok = bb.addButton("Lưu && học vào thư viện", QDialogButtonBox.AcceptRole)
         set_kind(ok, "primary")
@@ -403,10 +448,13 @@ class ComponentDimsDialog(QDialog):
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
-        need = {c.package for c in W.components_to_confirm(board)}
-        self.need = need
-        if not only and not need:
+        need_comps = W.components_to_confirm(board)
+        self.need = {c.package for c in need_comps}
+        self.board_view.set_board(board, {c.ref for c in need_comps})
+        if not only and not self.need:
+            self.show_all.blockSignals(True)
             self.show_all.setChecked(True)
+            self.show_all.blockSignals(False)
         self._fill()
 
     def _groups(self) -> dict[str, list]:
@@ -423,8 +471,9 @@ class ComponentDimsDialog(QDialog):
             keys = sorted(groups, key=lambda k: (k not in self.need, k))
         else:
             keys = sorted(k for k in groups if k in self.need)
+        self.table.blockSignals(True)
         self.table.setRowCount(len(keys))
-        self.rows: list[dict] = []
+        self.rows = []
         for i, k in enumerate(keys):
             cs = groups[k]
             c0 = next((c for c in cs if c.has_dims()), cs[0])
@@ -432,13 +481,15 @@ class ComponentDimsDialog(QDialog):
             need = k in self.need
             bg = QColor("#fef3c7") if need else QColor("white")
             for col, txt in ((0, k or "(không tên)"), (1, str(len(cs))), (2, refs),
-                             (7, DIMS_SOURCE.get(c0.dims_source, c0.dims_source) +
+                             (self.C_SRC, DIMS_SOURCE.get(c0.dims_source, c0.dims_source) +
                               (f" ({(c0.dims_confidence or 0) * 100:.0f}%)" if c0.dims_source else "")),
-                             (8, c0.part_number or "")):
+                             (self.C_MPN, c0.part_number or "")):
                 it = QTableWidgetItem(txt)
-                if col != 8:
+                if col != self.C_MPN:
                     it.setFlags(it.flags() & ~Qt.ItemIsEditable)
                 it.setBackground(bg)
+                if col == 2:
+                    it.setToolTip(", ".join(c.ref for c in cs))
                 self.table.setItem(i, col, it)
             spins = []
             for col, val, dflt in ((3, c0.length, 2.0), (4, c0.width, 2.0), (5, c0.height, 1.0)):
@@ -447,35 +498,121 @@ class ComponentDimsDialog(QDialog):
                 s.setDecimals(2)
                 s.setSingleStep(0.1)
                 s.setValue(float(val) if val else dflt)
+                s.setProperty("row", i)
+                s.installEventFilter(self)
                 self.table.setCellWidget(i, col, s)
                 spins.append(s)
-            cb = QCheckBox()
-            cb.setChecked(bool(c0.is_tht))
-            cw = QWidget()
-            hl = QHBoxLayout(cw)
-            hl.setContentsMargins(8, 0, 0, 0)
-            hl.addWidget(cb)
-            self.table.setCellWidget(i, 6, cw)
-            self.rows.append({"package": k, "spins": spins, "tht": cb, "need": need,
-                              "init": (spins[0].value(), spins[1].value(), spins[2].value(), cb.isChecked())})
+            cb = self._cell_check(i, self.C_THT, bool(c0.is_tht))
+            # mặc định "Chưa chắc" nếu giá trị đang là ước lượng / tạm
+            unsure = self._cell_check(i, self.C_UNSURE, c0.dims_source in ("estimated", "tentative", "unknown", ""),
+                                      "Tích nếu chưa đo/tra datasheet: thư viện nhớ làm gợi ý nhưng lần sau vẫn hỏi "
+                                      "lại; hốc tránh được khoét sâu thêm cho an toàn")
+            self.rows.append({"package": k, "spins": spins, "tht": cb, "unsure": unsure, "need": need,
+                              "refs": [c.ref for c in cs],
+                              "init": (spins[0].value(), spins[1].value(), spins[2].value(), cb.isChecked(),
+                                       unsure.isChecked())})
+        self.table.blockSignals(False)
         self.table.resizeColumnsToContents()
         for col in (3, 4, 5):
-            self.table.setColumnWidth(col, 110)
+            self.table.setColumnWidth(col, 100)
+        self.table.setColumnWidth(2, min(self.table.columnWidth(2), 170))
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.board_view.set_highlight(set())
+
+    def _cell_check(self, row: int, col: int, checked: bool, tip: str = "") -> QCheckBox:
+        cb = QCheckBox()
+        cb.setChecked(checked)
+        cb.setToolTip(tip)
+        cb.setProperty("row", row)
+        cb.installEventFilter(self)
+        cw = QWidget()
+        hl = QHBoxLayout(cw)
+        hl.setContentsMargins(8, 0, 0, 0)
+        hl.addWidget(cb)
+        self.table.setCellWidget(row, col, cw)
+        return cb
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802 - Qt API
+        # bấm vào ô nhập số / ô tích cũng coi như chọn dòng đó
+        if ev.type() == ev.Type.FocusIn and obj.property("row") is not None:
+            r = int(obj.property("row"))
+            if r != self.table.currentRow():
+                self.table.setCurrentCell(r, 0)
+        return super().eventFilter(obj, ev)
+
+    # ------------------------------------------------------------ liên kết bảng <-> hình
+    def _row_selected(self, row: int) -> None:
+        if not (0 <= row < len(self.rows)):
+            return
+        r = self.rows[row]
+        focus, self._focus_ref = self._focus_ref, None
+        self.board_view.set_highlight(r["refs"], focus)
+        if focus is None and self.auto_zoom.isChecked():
+            self.board_view.zoom_to(r["refs"])
+        self._show_info(r["package"], r["refs"], focus)
+
+    def _show_info(self, pkg: str, refs: list[str], focus: Optional[str]) -> None:
+        txt = f"<b>Package:</b> {pkg or '(không tên)'} — {len(refs)} linh kiện"
+        c = next((c for c in self.board.components if c.ref == focus), None) if focus else None
+        if c is not None:
+            txt += (f"<br><b>Đang chỉ:</b> {c.ref} · X={c.x:.2f} Y={c.y:.2f} · góc {c.rotation:g}° · "
+                    f"mặt {'trên' if c.side == 'top' else 'dưới'}" + (f" · {c.value}" if c.value else ""))
+        self.sel_info.setText(txt)
+
+    def _component_clicked(self, ref: str) -> None:
+        c = next((c for c in self.board.components if c.ref == ref), None)
+        if c is None:
+            return
+        idx = self.select_package(c.package, ref)
+        if idx < 0:
+            self.board_view.set_highlight([ref], ref)
+            self.sel_info.setText(f"<b>{ref}</b> (package {c.package or '?'}) không nằm trong danh sách đang "
+                                  "sửa của hộp thoại này.")
+
+    def select_package(self, package: str, focus_ref: Optional[str] = None) -> int:
+        """Chọn dòng của package; tự bật “Hiện tất cả” nếu dòng đang bị ẩn. Trả chỉ số dòng (-1 nếu không có)."""
+        idx = next((i for i, r in enumerate(self.rows) if r["package"] == package), -1)
+        if idx < 0 and not self.only and not self.show_all.isChecked():
+            self.show_all.setChecked(True)  # -> _fill
+            idx = next((i for i, r in enumerate(self.rows) if r["package"] == package), -1)
+        if idx < 0:
+            return -1
+        self._focus_ref = focus_ref
+        if self.table.currentRow() == idx:
+            self._row_selected(idx)
+        else:
+            self.table.setCurrentCell(idx, 0)
+        self._focus_ref = None
+        self.table.scrollToItem(self.table.item(idx, 0), QAbstractItemView.PositionAtCenter)
+        return idx
 
     def save(self) -> None:
+        from ..library.components import normalize_package
         try:
-            n = 0
+            todo = []
             for i, r in enumerate(self.rows):
                 L, Wd, H = (s.value() for s in r["spins"])
                 tht = r["tht"].isChecked()
-                changed = (L, Wd, H, tht) != r["init"]
+                unsure = r["unsure"].isChecked()
+                changed = (L, Wd, H, tht, unsure) != r["init"]
                 if not (r["need"] or changed or self.only):
                     continue
                 if min(L, Wd, H) <= 0:
                     raise ValueError(f"Package {r['package']}: kích thước phải > 0")
-                pn = (self.table.item(i, 8).text() if self.table.item(i, 8) else "").strip()
-                n += W.set_component_dims(self.db, self.order_id, r["package"], L, Wd, H, is_tht=tht, part_number=pn)
+                pn = (self.table.item(i, self.C_MPN).text() if self.table.item(i, self.C_MPN) else "").strip()
+                todo.append((r["package"], L, Wd, H, tht, unsure, pn))
+            # Nhiều tên (VD R_0805 / C_0805) cùng 1 mục thư viện: thư viện lưu bao LỚN NHẤT (an toàn cho hốc
+            # tránh) và "chưa chắc" nếu có một tên chưa chắc; bảng mạch đơn này vẫn dùng đúng số từng dòng.
+            env: dict[str, list] = {}
+            for pkg, L, Wd, H, tht, unsure, _ in todo:
+                k = normalize_package(pkg) or pkg
+                e = env.setdefault(k, [L, Wd, H, unsure])
+                e[0], e[1], e[2], e[3] = max(e[0], L), max(e[1], Wd), max(e[2], H), e[3] or unsure
+            n = 0
+            for pkg, L, Wd, H, tht, unsure, pn in todo:
+                e = env[normalize_package(pkg) or pkg]
+                n += W.set_component_dims(self.db, self.order_id, pkg, L, Wd, H, is_tht=tht, part_number=pn,
+                                          sure=not (unsure or e[3]), lib_dims=(e[0], e[1], e[2]))
             self.updated = n
         except Exception as e:  # noqa: BLE001
             error_box(self, "Không lưu được kích thước", e)
@@ -516,16 +653,35 @@ class OrderDialog(QDialog, TaskRunner):
 
     changed = Signal(int)
 
-    PARAM_FIELDS = [
-        ("thickness", "Chiều dày tấm jig (mm)", 0, 100, 0.5),
-        ("margin_x", "Lề quanh bảng mạch theo X (mm)", 0, 200, 1),
-        ("margin_y", "Lề quanh bảng mạch theo Y (mm)", 0, 200, 1),
-        ("board_clearance", "Khe hở hốc ôm bảng mạch (mm/cạnh)", 0, 3, 0.05),
-        ("comp_clearance_xy", "Khe hở quanh thân linh kiện XY (mm)", 0, 5, 0.05),
-        ("comp_clearance_z", "Khe hở chiều cao linh kiện (mm)", 0, 5, 0.1),
-        ("min_floor", "Đáy còn lại tối thiểu (mm)", 0, 10, 0.1),
-        ("stock_allowance", "Lề phôi thô mỗi cạnh (mm)", 0, 30, 0.5),
+    # (key, ký hiệu trên hình, tên, giải thích ngắn, min, max, bước)
+    PARAM_GROUPS = [
+        ("Kích thước tấm jig", [
+            ("thickness", "A", "Chiều dày tấm jig",
+             "Độ dày tấm phôi. Để «Tự động» thì phần mềm tự chọn theo linh kiện cao nhất.", 0, 100, 0.5),
+            ("margin_x", "B", "Lề từ mép bảng mạch ra mép jig — theo X",
+             "Theo chiều dài bảng mạch. Pallet hàn sóng: đủ chỗ tay cầm / chắn sóng.", 0, 200, 1),
+            ("margin_y", "C", "Lề từ mép bảng mạch ra mép jig — theo Y",
+             "Theo chiều rộng bảng mạch. Pallet: đủ phần mép tì lên ray băng tải.", 0, 200, 1),
+            ("stock_allowance", "H", "Phôi thô lớn hơn chi tiết (mỗi cạnh)",
+             "Dư để kẹp trên máy CNC và phay biên. Ảnh hưởng giá phôi. Thường 3–5.", 0, 30, 0.5),
+        ]),
+        ("Hốc đặt bảng mạch", [
+            ("board_clearance", "D", "Khe hở bảng mạch trong hốc (mỗi bên)",
+             "Nhỏ quá khó đặt bảng, lớn quá bảng bị xê dịch. Thường 0.1–0.2.", 0, 3, 0.05),
+        ]),
+        ("Hốc tránh linh kiện", [
+            ("comp_clearance_xy", "E", "Khe hở quanh thân linh kiện (mỗi bên)",
+             "Hốc rộng hơn thân linh kiện bấy nhiêu mỗi phía. Thường 0.5–1.", 0, 5, 0.05),
+            ("comp_clearance_z", "F", "Hốc sâu hơn chiều cao linh kiện",
+             "Để linh kiện không chạm đáy hốc. Thường 0.3–1.", 0, 5, 0.1),
+            ("comp_unsure_extra_z", "F+", "Sâu thêm khi chiều cao chưa chắc",
+             "Cộng thêm vào F cho linh kiện có chiều cao ước lượng / đánh dấu «Chưa chắc».", 0, 10, 0.5),
+            ("min_floor", "G", "Đáy hốc còn lại tối thiểu",
+             "Mỏng hơn mức này thì khoét thủng và có cảnh báo. Thường 1.5–2.", 0, 10, 0.1),
+        ]),
     ]
+    PARAM_FIELDS = [(k, n, lo, hi, st) for _, rows in PARAM_GROUPS for k, _l, n, _h, lo, hi, st in rows]
+
 
     def __init__(self, db: Database, order_id: int, parent=None, tab: Optional[int] = None,
                  import_paths: Optional[list[str]] = None, thickness: Optional[float] = None):
@@ -909,27 +1065,52 @@ class OrderDialog(QDialog, TaskRunner):
         w = QWidget()
         h = QHBoxLayout(w)
         left = QWidget()
-        left.setMaximumWidth(420)
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
-        lv.addWidget(hint("Chỉnh tham số nếu cần (để nguyên = theo quy tắc mặc định của loại jig), rồi bấm "
-                          "<b>Tạo thiết kế sơ bộ</b>. Mỗi lần tạo là một phiên bản mới."))
-        gp = QGroupBox("Tham số chính")
+        lv.setContentsMargins(0, 0, 6, 0)
+        lv.addWidget(hint("Giá trị đã điền sẵn theo loại jig — <b>thường không cần sửa</b>. Muốn chỉnh thì bấm vào "
+                          "ô: kích thước tương ứng sẽ <b style='color:#dc2626'>sáng đỏ</b> trên hình mặt cắt. "
+                          "Xong bấm <b>Tạo thiết kế sơ bộ</b>; mỗi lần tạo là một phiên bản mới."))
+        self.p_sketch = JigParamSketch()
+        lv.addWidget(self.p_sketch)
+        gp = QGroupBox("Tham số chính (đơn vị mm)")
         f = QFormLayout(gp)
+        f.setLabelAlignment(Qt.AlignLeft)
         self.p_mat = QComboBox()
         for r in self.db.q("SELECT name FROM materials ORDER BY category, name"):
             self.p_mat.addItem(r["name"])
-        f.addRow("Vật liệu", self.p_mat)
+        f.addRow("Vật liệu tấm jig", self.p_mat)
+        self.p_steel = QCheckBox("Khách yêu cầu tấm thép đè")
+        self.p_steel.setToolTip("Không tích: jig chỉ gồm TẤM CHÍNH (không chốt, kẹp, nam châm, vít, keo).\n"
+                                "Tích: thêm chốt định vị và cơ cấu giữ bảng mạch (nam châm / kẹp).")
+        steel_lb = QLabel("Chi tiết phụ<br><span style='color:#6b7280;font-size:11px'>Jig SMT (pallet, carrier, "
+                          "đỡ in): không tích = chỉ có tấm chính</span>")
+        steel_lb.setTextFormat(Qt.RichText)
+        steel_lb.setWordWrap(True)
+        f.addRow(steel_lb, self.p_steel)
         self.p_spins: dict[str, QDoubleSpinBox] = {}
-        for key, label, lo, hi, step in self.PARAM_FIELDS:
-            s = QDoubleSpinBox()
-            s.setRange(lo, hi)
-            s.setDecimals(2)
-            s.setSingleStep(step)
-            if key == "thickness":
-                s.setSpecialValueText("Tự động")
-            self.p_spins[key] = s
-            f.addRow(label, s)
+        for title, rows in self.PARAM_GROUPS:
+            sec = QLabel(title)
+            sec.setStyleSheet("font-weight:700;color:#1e3a8a;border-bottom:1px solid #c7d2fe;"
+                              "padding-top:6px;")
+            f.addRow(sec)
+            for key, letter, name, helptxt, lo, hi, step in rows:
+                s = QDoubleSpinBox()
+                s.setRange(lo, hi)
+                s.setDecimals(2)
+                s.setSingleStep(step)
+                s.setMinimumWidth(80)
+                if key == "thickness":
+                    s.setSpecialValueText("Tự động")
+                s.setToolTip(f"<b>{letter} — {name}</b><br>{helptxt}")
+                s.setProperty("pkey", key)
+                s.installEventFilter(self)
+                self.p_spins[key] = s
+                lb = QLabel(f"<b style='color:#2563eb'>{letter}</b>&nbsp; {name}<br>"
+                            f"<span style='color:#6b7280;font-size:11px'>{helptxt}</span>")
+                lb.setTextFormat(Qt.RichText)
+                lb.setWordWrap(True)
+                lb.setToolTip(s.toolTip())
+                f.addRow(lb, s)
         lv.addWidget(gp)
         ga = QGroupBox("Tham số nâng cao (JSON, tùy chọn)")
         gal = QVBoxLayout(ga)
@@ -951,9 +1132,17 @@ class OrderDialog(QDialog, TaskRunner):
         self.t_versions = make_table([("version", "Phiên bản"), ("created_at", "Ngày tạo", fmt_dt),
                                      ("approved", "Duyệt"), ("comment", "Ý kiến")])
         self.t_versions.clicked.connect(lambda _: self._show_version(self.t_versions.selected_row()))
+        self.t_versions.setMinimumHeight(150)
         gvl.addWidget(self.t_versions)
         lv.addWidget(gv, 1)
-        h.addWidget(left)
+        left_scroll = QScrollArea()
+        left_scroll.setWidget(left)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(470)
+        left_scroll.setMaximumWidth(500)
+        h.addWidget(left_scroll)
 
         right = QSplitter(Qt.Vertical)
         top = QWidget()
@@ -997,10 +1186,16 @@ class OrderDialog(QDialog, TaskRunner):
         sub.addTab(self.t_dfm, "Kiểm tra thiết kế")
         self.d_subtabs = sub
         right.addWidget(sub)
-        right.setSizes([600, 220])
+        right.setSizes([900, 130])   # bản vẽ to nhất; kéo vạch chia để mở rộng phần ghi chú
         h.addWidget(right, 1)
         self._shown_design: Optional[dict] = None
         return w
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802 - Qt API
+        # bấm vào ô tham số -> tô đỏ kích thước tương ứng trên hình mặt cắt
+        if ev.type() == ev.Type.FocusIn and obj.property("pkey"):
+            self.p_sketch.set_active(obj.property("pkey"))
+        return super().eventFilter(obj, ev)
 
     def _load_param_defaults(self) -> None:
         from ..design.rules import get_rules
@@ -1015,6 +1210,7 @@ class OrderDialog(QDialog, TaskRunner):
             self.p_mat.addItem(mat)
             i = self.p_mat.findText(mat)
         self.p_mat.setCurrentIndex(max(0, i))
+        self.p_steel.setChecked(bool(r.get("steel_cover")))
         for k, s in self.p_spins.items():
             val = r.get(k)
             s.setValue(float(val) if isinstance(val, (int, float)) and val is not None else 0.0)
@@ -1026,6 +1222,8 @@ class OrderDialog(QDialog, TaskRunner):
         p: dict = {}
         if self.p_mat.currentText() and self.p_mat.currentText() != rules.get("material"):
             p["material"] = self.p_mat.currentText()
+        if self.p_steel.isChecked() != bool(rules.get("steel_cover")):
+            p["steel_cover"] = self.p_steel.isChecked()
         for k, s in self.p_spins.items():
             val = s.value()
             d = rules.get(k)
@@ -1210,6 +1408,35 @@ class OrderDialog(QDialog, TaskRunner):
         right = QVBoxLayout()
         gq = QGroupBox("Chốt giá && gửi báo giá")
         fq = QFormLayout(gq)
+        # --- giao hàng
+        self.q_urgent = QComboBox()
+        self.q_urgent.addItem("Không gấp — giao thường (trong ngày)", False)
+        self.q_urgent.addItem("Gấp — giao hỏa tốc", True)
+        self.q_km = QDoubleSpinBox()
+        self.q_km.setRange(0, 5000)
+        self.q_km.setDecimals(1)
+        self.q_km.setSingleStep(1)
+        self.q_km.setSuffix(" km")
+        self.q_km.setToolTip("Khoảng cách từ xưởng tới khách. Tự điền theo khách hàng; sửa ở đây sẽ nhớ cho "
+                             "khách này ở các đơn sau.")
+        kh = QHBoxLayout()
+        kh.addWidget(self.q_urgent, 2)
+        kh.addWidget(self.q_km, 1)
+        fq.addRow("Giao hàng", kh)
+        self.q_ship = QLabel("—")
+        self.q_ship.setToolTip("Bảng giá giao hàng sửa trong Cài đặt → Giao hàng")
+        fq.addRow("Phí giao hàng", self.q_ship)
+        self.q_urgent.currentIndexChanged.connect(self._delivery_changed)
+        self.q_km.editingFinished.connect(self._delivery_changed)
+        # --- lãi <-> giá (sửa 1 ô, ô kia tự tính)
+        self.q_margin = QDoubleSpinBox()
+        self.q_margin.setRange(-100, 95)
+        self.q_margin.setDecimals(1)
+        self.q_margin.setSingleStep(1)
+        self.q_margin.setSuffix(" %")
+        self.q_margin.setToolTip("Lãi tính trên giá bán: (Doanh thu − Tổng chi phí) / Doanh thu.\n"
+                                 "Sửa lãi → đơn giá tự tính; sửa đơn giá → lãi tự tính.")
+        fq.addRow("Lãi mong muốn", self.q_margin)
         self.q_price = _money_spin()
         self.b_use_sugg = _btn("Dùng giá đề xuất")
         self.b_use_sugg.clicked.connect(lambda: self.estimate and self.q_price.setValue(
@@ -1220,7 +1447,11 @@ class OrderDialog(QDialog, TaskRunner):
         fq.addRow("Đơn giá chốt / bộ", ph)
         self.q_total = QLabel("—")
         fq.addRow("Thành tiền", self.q_total)
-        self.q_price.valueChanged.connect(self._update_total)
+        self.q_profit = QLabel("—")
+        fq.addRow("Tiền lãi cả đơn", self.q_profit)
+        self._syncing = False
+        self.q_price.valueChanged.connect(self._price_changed)
+        self.q_margin.valueChanged.connect(self._margin_changed)
         self.q_prom = DateOpt("Chưa hứa")
         fq.addRow("Ngày hứa giao", self.q_prom)
         self.b_quote_pdf = _btn("Xuất báo giá PDF")
@@ -1245,7 +1476,85 @@ class OrderDialog(QDialog, TaskRunner):
         return w
 
     def _update_total(self) -> None:
-        self.q_total.setText(money(self.q_price.value() * int(self.o.get("quantity") or 1)))
+        qty = int(self.o.get("quantity") or 1)
+        self.q_total.setText(money(self.q_price.value() * qty))
+        e = self.estimate
+        if e:
+            profit = self.q_price.value() * qty - float(e["total_cost"])
+            self.q_profit.setText(money(profit))
+            self.q_profit.setStyleSheet("font-weight:700;color:%s;" % ("#15803d" if profit >= 0 else "#b91c1c"))
+        else:
+            self.q_profit.setText("— (bấm Ước tính để biết giá vốn)")
+            self.q_profit.setStyleSheet("color:#6b7280;")
+        self.q_margin.setEnabled(bool(e))
+
+    def _sets(self) -> int:
+        return int((self.estimate or {}).get("sets") or self.o.get("quantity") or 1)
+
+    def _price_changed(self, *_a) -> None:
+        if not self._syncing and self.estimate:
+            self._syncing = True
+            try:
+                m = W.margin_from_price(self.estimate["total_cost"], self.q_price.value(), self._sets())
+                self.q_margin.setValue(m * 100)
+            finally:
+                self._syncing = False
+        self._update_total()
+
+    def _margin_changed(self, *_a) -> None:
+        if not self._syncing and self.estimate:
+            self._syncing = True
+            try:
+                self.q_price.setValue(W.price_from_margin(self.estimate["total_cost"], self.q_margin.value() / 100,
+                                                          self._sets(), round_to=1000))
+            finally:
+                self._syncing = False
+        self._update_total()
+
+    def _delivery_changed(self, *_a) -> None:
+        """Đổi gấp/không gấp hoặc km: lưu cho đơn + khách, tính lại phí giao và giá vốn (giữ nguyên % lãi)."""
+        if self._syncing:
+            return
+        km, urgent = self.q_km.value(), bool(self.q_urgent.currentData())
+        try:
+            W.set_delivery(self.db, self.order_id, km, urgent)
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không lưu được thông tin giao hàng", e)
+            return
+        self.o["delivery_km"], self.o["urgent_delivery"] = km, int(urgent)
+        ship = W.shipping_cost(self.db, km, urgent)
+        e = self.estimate
+        if e:
+            margin = self.q_margin.value() / 100
+            e["total_cost"] = round(float(e["total_cost"]) - float(e.get("shipping_cost") or 0) + ship)
+            e["shipping_cost"], e["delivery_km"], e["urgent_delivery"] = round(ship), km, urgent
+            e["suggested_unit_price"] = W.price_from_margin(
+                e["total_cost"], float(self.db.get_setting("default_margin", "0.35")), self._sets())
+            self._refresh_quote()
+            self._syncing = True
+            try:
+                self.q_margin.setValue(margin * 100)
+            finally:
+                self._syncing = False
+            self._margin_changed()
+        self._show_ship(ship, km, urgent)
+
+    def _show_ship(self, ship: float, km: float, urgent: bool) -> None:
+        if km <= 0:
+            self.q_ship.setText("0 đ — chưa nhập khoảng cách (khách tự lấy hàng?)")
+        else:
+            self.q_ship.setText(f"<b>{money(ship)}</b> ({'hỏa tốc' if urgent else 'giao thường'}, {km:g} km)")
+
+    def _load_delivery(self) -> None:
+        self._syncing = True
+        try:
+            km = W.order_delivery_km(self.db, self.order_id)
+            urgent = bool(self.o.get("urgent_delivery"))
+            self.q_km.setValue(km)
+            self.q_urgent.setCurrentIndex(1 if urgent else 0)
+        finally:
+            self._syncing = False
+        self._show_ship(W.shipping_cost(self.db, km, urgent), km, urgent)
 
     def run_estimate(self) -> None:
         oid = self.order_id
@@ -1256,6 +1565,7 @@ class OrderDialog(QDialog, TaskRunner):
         self.estimate = est
         if not self.o.get("unit_price"):
             self.q_price.setValue(float(est["suggested_unit_price"]))
+        self._price_changed()
         if not self.o.get("promised_date"):
             self.q_prom.set_value(str(est["delivery_date"]))
         self.reload(emit=True)
@@ -1297,11 +1607,14 @@ class OrderDialog(QDialog, TaskRunner):
         self.qk["price"].setText(money(e["suggested_unit_price"]))
         tot = float(e["total_cost"] or 0) or 1.0
         margin = float(self.db.get_setting("default_margin", "0.35"))
+        km = float(e.get("delivery_km") or 0)
         rows = [("Vật liệu & vật tư mua", e["material_cost"]), ("Gia công CNC", e["machining_cost"]),
-                ("Lắp ráp", e["assembly_cost"]), ("Thiết kế / kiểm tra bản vẽ", e["design_cost"])]
+                ("Lắp ráp", e["assembly_cost"]), ("Thiết kế / kiểm tra bản vẽ", e["design_cost"]),
+                (f"Giao hàng ({'hỏa tốc' if e.get('urgent_delivery') else 'thường'}, {km:g} km)",
+                 e.get("shipping_cost") or 0)]
         crow = [{"item": n, "value": v, "pct": f"{100 * v / tot:.0f}%"} for n, v in rows]
         crow.append({"item": "TỔNG GIÁ VỐN", "value": e["total_cost"], "pct": "100%"})
-        crow.append({"item": f"Giá đề xuất cả đơn (lãi {margin * 100:.0f}%, {e['sets']} bộ)",
+        crow.append({"item": f"Giá đề xuất cả đơn (lãi mặc định {margin * 100:.0f}%, {e['sets']} bộ)",
                      "value": e["suggested_unit_price"] * e["sets"], "pct": ""})
         self.t_cost.set_rows(crow)
         self.t_cost.model_.row_background = lambda r: "#eef2ff" if r["item"].startswith(("TỔNG", "Giá đề xuất")) else None
@@ -1660,6 +1973,7 @@ class OrderDialog(QDialog, TaskRunner):
         self.t_files.set_rows(files)
         if o.get("unit_price"):
             self.q_price.setValue(float(o["unit_price"]))
+        self._load_delivery()
         if o.get("promised_date"):
             self.q_prom.set_value(o["promised_date"])
         for fn in (self._refresh_board, self._refresh_design, self._refresh_quote, self._refresh_release,

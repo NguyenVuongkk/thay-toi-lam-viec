@@ -524,3 +524,42 @@ def test_dashboard_late_risk_alerts(qapp, db, no_popups):
     texts = [w.alerts.item(i).text() for i in range(w.alerts.count())]
     assert any("ĐÃ TRỄ HẠN" in t for t in texts)
     assert any("SỐ GIẢ ĐỊNH" in t for t in texts)
+
+
+# ============================================================================ xác nhận kích thước + hình bảng mạch
+def test_dims_dialog_board_link_and_unsure(qapp, db, tmp_path):
+    """Chọn dòng <-> tô sáng linh kiện trên hình; "Chưa chắc" -> nhớ giá trị nhưng vẫn hỏi lại."""
+    from smtjig import orders as O, workflow as W
+    from smtjig.library.components import ComponentLibrary
+    from smtjig.ui.order_dialogs import ComponentDimsDialog
+    sample = Path(__file__).resolve().parents[1] / "samples" / "demo_board.zip"
+    oid = O.create_order(db, "Khách A", "wave_pallet", 1, requested_date="2027-01-30")
+    board, _ = W.import_board_files(db, oid, [sample])
+    dlg = ComponentDimsDialog(db, oid, board)
+    # bảng -> hình
+    dlg.table.setCurrentCell(0, 0)
+    r0 = dlg.rows[0]
+    assert dlg.board_view.highlight == set(r0["refs"])
+    # hình -> bảng: nhấp vào 1 linh kiện có package khác dòng đầu
+    other = next(c for c in board.components if c.package != r0["package"])
+    hit = dlg.board_view.component_at(other.x, other.y)
+    assert hit is not None
+    dlg._component_clicked(hit.ref)
+    assert dlg.rows[dlg.table.currentRow()]["package"] == hit.package
+    assert dlg.board_view.focus_ref == hit.ref and hit.ref in dlg.board_view.highlight
+    # lưu với "Chưa chắc" cho dòng đang chọn, các dòng khác chắc chắn
+    pkg = hit.package
+    for r in dlg.rows:
+        r["unsure"].setChecked(r["package"] == pkg)
+        if r["package"] == pkg:
+            r["spins"][2].setValue(r["spins"][2].value() + 0.2)
+    dlg.save()
+    assert dlg.result() == QDialog.Accepted
+    info = ComponentLibrary(db).lookup(pkg)
+    assert info["source"] == "tentative" and info["confidence"] < 0.5
+    b2 = W.load_board(db, oid)
+    need = {c.package for c in W.components_to_confirm(b2)}
+    assert pkg in need  # package "chưa chắc" vẫn còn phải xác nhận ở lần sau
+    # thiết kế: linh kiện chưa chắc được cộng thêm chiều cao an toàn
+    _, design, _, _ = W.make_preliminary_design(db, oid)
+    assert any("Chiều cao chưa chắc" in n for n in design.notes)

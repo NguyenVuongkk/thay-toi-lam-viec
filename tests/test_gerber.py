@@ -308,7 +308,7 @@ def test_analyze_without_pnp(sample, tmp_path):
     b = analyze_board(files)
     assert len(b.components_on("top")) == 25        # 23 cụm pad + 2 cụm lỗ THT
     assert len(b.components_on("bottom")) == 10
-    assert all(c.ref.startswith("?") for c in b.components)
+    assert all(c.ref.startswith("LK") for c in b.components)
     qfn = min(b.components, key=lambda c: math.hypot(c.x - 80, c.y - 40))
     assert qfn.package == "AUTO_5.8x5.8"
     assert any("PnP" in w for w in b.warnings)

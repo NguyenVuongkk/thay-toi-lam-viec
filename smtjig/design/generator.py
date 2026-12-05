@@ -47,6 +47,12 @@ _QS = 8   # số đoạn cho 1/4 cung tròn khi buffer
 
 
 # ================================================================ hình học
+
+UNSURE_SOURCES = ("estimated", "tentative")  # nguồn kích thước chưa tin cậy
+# Jig SMT: không yêu cầu tấm thép đè (steel_cover) thì chỉ có tấm chính — không chốt/kẹp/nam châm/vít/keo
+SMT_PLATE_ONLY_TYPES = ("wave_pallet", "reflow_carrier", "print_support")
+
+
 def _polys(geom) -> list[SPoly]:
     if geom is None or geom.is_empty:
         return []
@@ -158,18 +164,25 @@ def _merge_close(items: list[dict], min_wall: float, notes: list[str] | None, wh
                     g = unary_union([a["geom"], b["geom"]])
                     if a["geom"].distance(b["geom"]) > 1e-9:
                         g = unary_union([_close(g, r), a["geom"], b["geom"]])
-                        if notes is not None and a["depth"] != b["depth"]:
-                            notes.append(
-                                f"Gộp {what} {', '.join(a['refs'][:4])} + {', '.join(b['refs'][:4])}: vách ngăn "
-                                f"< {fmt(min_wall)} mm → khoét chung, sâu {fmt(max(a['depth'], b['depth']))} mm.")
+                    mixed = a.get("_mixed") or b.get("_mixed") or (
+                        a["geom"].distance(b["geom"]) > 1e-9 and a["depth"] != b["depth"])
                     items[i] = {"geom": g, "depth": max(a["depth"], b["depth"]),
-                                "refs": a["refs"] + b["refs"]}
+                                "refs": a["refs"] + b["refs"], "_mixed": mixed}
                     del items[j]
                     changed = True
                     break
             if changed:
                 break
+    groups = [it for it in items if it.pop("_mixed", False)]
+    if notes is not None and groups:
+        desc = "; ".join(f"{_short_refs(it['refs'], 4)} sâu {fmt(it['depth'])}" for it in groups[:5])
+        notes.append(f"Gộp {len(groups)} cụm {what} có vách ngăn < {fmt(min_wall)} mm thành hốc chung (lấy độ sâu "
+                     f"lớn nhất): {desc}" + (f"; … và {len(groups) - 5} cụm khác." if len(groups) > 5 else "."))
     return items
+
+
+def _short_refs(refs: list[str], n: int = 6) -> str:
+    return ", ".join(refs[:n]) + (f"… (+{len(refs) - n})" if len(refs) > n else "")
 
 
 # ================================================================ bộ dựng
@@ -186,6 +199,7 @@ class _Builder:
         self.quantity = max(1, int(quantity))
         self.db = db
         self.r = get_rules(jig_type, params)
+        self.plate_only = jig_type in SMT_PLATE_ONLY_TYPES and not self.r.get("steel_cover")
         self.notes: list[str] = []
         self.parts: list[JigPart] = []
         self.purchased: list[PurchasedItem] = []
@@ -240,6 +254,8 @@ class _Builder:
 
     def buy(self, code: str, name: str, category: str, spec: str, qty: float,
             unit: str = "cái", material: str = "") -> None:
+        if self.plate_only and category != "raw_plate":
+            return   # jig SMT không có tấm thép: không mua chi tiết phụ
         for it in self.purchased:
             if it.code == code and it.spec == spec:
                 it.qty += qty
@@ -252,6 +268,8 @@ class _Builder:
         L = c.length if c.length else r["default_comp_size"]
         W = c.width if c.width else r["default_comp_size"]
         H = c.height if c.height is not None else r["default_comp_height"]
+        if c.dims_source in UNSURE_SOURCES and c.height is not None:
+            H = float(H) + float(r.get("comp_unsure_extra_z") or 0.0)
         return float(L), float(W), float(H)
 
     # ------------------------------------------------------------ kiểm tra dữ liệu
@@ -262,6 +280,12 @@ class _Builder:
                       f"{'…' if len(missing) > 12 else ''} — dùng kích thước giả định "
                       f"{fmt(self.r['default_comp_size'])}×{fmt(self.r['default_comp_size'])}"
                       f"×{fmt(self.r['default_comp_height'])} mm, cần kiểm tra lại.")
+        unsure = sorted({c.package or c.ref for c in self.board.components
+                         if c.has_dims() and c.dims_source in UNSURE_SOURCES})
+        if unsure and self.r.get("comp_unsure_extra_z"):
+            self.note(f"Chiều cao chưa chắc chắn ({len(unsure)} package: {', '.join(unsure[:10])}"
+                      f"{'…' if len(unsure) > 10 else ''}) — hốc tránh đã khoét sâu thêm "
+                      f"{fmt(self.r['comp_unsure_extra_z'])} mm cho an toàn; nên đo thực tế rồi xác nhận lại.")
         for w in self.board.warnings:
             self.note(f"Dữ liệu bảng mạch: {w}")
 
@@ -370,12 +394,14 @@ class _Builder:
         if keepout is not None and not keepout.is_empty:
             allowed = allowed.difference(keepout)
         feats: list[Feature] = []
+        edge_refs: list[str] = []
+        thru_refs: list[str] = []
         for it in sorted(items, key=lambda d: d["depth"]):
             g = it["geom"]
             refs = ", ".join(it["refs"][:6]) + ("…" if len(it["refs"]) > 6 else "")
             if not allowed.buffer(1e-6).contains(g):
                 g = g.intersection(allowed)
-                self.note(f"Hốc {refs} sát mép jig/vùng cấm → bị cắt bớt, cần kiểm tra lại.")
+                edge_refs += it["refs"]
             depth = it["depth"]
             kind = "pocket"
             if depth > thickness - r["min_floor"] + 1e-9:
@@ -390,14 +416,19 @@ class _Builder:
                                   f"đáy còn < {fmt(r['min_floor'])} mm) → khoét thủng; linh kiện sẽ hở ra sóng "
                                   "hàn, cần nắp che (cap) titan/Durostone hoặc tăng chiều dày pallet.")
                     else:
-                        self.note(f"Hốc {refs} cần sâu {fmt(it['depth'])} mm > dày {fmt(thickness)} − đáy tối "
-                                  f"thiểu {fmt(r['min_floor'])} → khoét thủng.")
+                        thru_refs += it["refs"]
                     depth = thickness
             for p in _polys(g):
                 for q in _no_holes(p):
                     feats.append(Feature(kind=kind, side="top", polygon=_coords(q),
                                          depth=round(depth, 2),
                                          note=("Tránh " if kind == "pocket" else "Khoét thủng tránh ") + refs))
+        if thru_refs:
+            self.note(f"{len(thru_refs)} linh kiện cần hốc sâu hơn (dày {fmt(thickness)} − đáy tối thiểu "
+                      f"{fmt(r['min_floor'])}) → khoét thủng: {_short_refs(thru_refs, 12)}.")
+        if edge_refs:
+            self.note(f"{len(edge_refs)} hốc sát mép jig/vùng cấm → bị cắt bớt, cần kiểm tra lại: "
+                      f"{_short_refs(edge_refs, 12)}.")
         return feats
 
     def finger_notch_features(self, depth: float, avoid=None) -> list[Feature]:
@@ -440,6 +471,10 @@ class _Builder:
     def add_locating_pins(self, part: JigPart, floor_depth: float, protrusion: float | None = None) -> list[SPoly]:
         """Lỗ chốt H7 tại lỗ định vị; trả về vùng chiếm chỗ để kiểm tra va chạm."""
         r = self.r
+        if self.plate_only:
+            self.note("Không yêu cầu tấm thép: jig chỉ gồm tấm chính, bảng mạch định vị bằng hốc ôm "
+                      "(không chốt, kẹp, nam châm, vít).")
+            return []
         prot = r["pin_protrusion"] if protrusion is None else protrusion
         occupied = []
         for h in self.locating:
@@ -509,9 +544,84 @@ class _Builder:
         self.part_offsets[part.part_no] = [round(self.ox - self.bx0, 4), round(self.oy - self.by0, 4)]
         return part, ol
 
+    def add_engraving(self, part: JigPart, ol: SPoly) -> None:
+        """Khắc mã chi tiết ở vùng trống mặt trên (ưu tiên góc dưới-trái), chữ cao ≥ 4.5 mm."""
+        from shapely.prepared import prep
+        from .engrave import ENGRAVE_MIN_HEIGHT, text_size
+        r = self.r
+        if not r.get("engrave", True):
+            return
+        h0 = max(float(r.get("engrave_height") or 0), ENGRAVE_MIN_HEIGHT)
+        txt = part.part_no
+        if text_size(txt, h0)[0] <= 0:
+            return
+        occ = []
+        for f in part.features:
+            if f.side != "top":
+                continue
+            if f.kind in ("hole", "counterbore"):
+                occ.append(_circle(f.x, f.y, f.d))
+            elif f.kind == "slot" and len(f.polygon) >= 2:
+                occ.append(LineString(f.polygon).buffer(f.width / 2))
+            elif len(f.polygon) >= 3:
+                occ.append(SPoly(f.polygon))
+        allowed = ol.buffer(-max(2.0, float(r.get("min_edge_wall") or 0)))
+        if occ:
+            allowed = allowed.difference(unary_union(occ).buffer(1.0))
+        k = float(r.get("rail_keepout") or 0)
+        if k > 0 and self.jig_type in ("wave_pallet", "reflow_carrier") and part is self.parts[0]:
+            x0, y0, x1, y1 = ol.bounds   # vùng kẹp ray băng tải: không khắc
+            band = ([box(x0, y0, x1, y0 + k), box(x0, y1 - k, x1, y1)] if r.get("conveyor_dir", "x") == "x"
+                    else [box(x0, y0, x0 + k, y1), box(x1 - k, y0, x1, y1)])
+            allowed = allowed.difference(unary_union(band).buffer(1.0))
+        if allowed.is_empty:
+            allowed = None
+        pa = prep(allowed) if allowed is not None else None
+        x0, y0, x1, y1 = ol.bounds
+        best = None
+
+        def scan(bw: float, bh: float):
+            step = 1.0
+            y = y0
+            while y + bh <= y1:
+                x = x0
+                while x + bw <= x1:
+                    if pa.contains(box(x - 0.5, y - 0.5, x + bw + 0.5, y + bh + 0.5)):
+                        return x, y
+                    x += step
+                y += step
+            return None
+
+        if pa is not None:
+            # thử cỡ chữ từ mặc định giảm dần tới 4.5 mm (không nhỏ hơn); ngang trước, dọc sau
+            heights = [h0] + [v for v in (h0 - 0.5 * i for i in range(1, 20)) if v > ENGRAVE_MIN_HEIGHT]
+            heights = sorted(set(heights + [ENGRAVE_MIN_HEIGHT]), reverse=True)
+            for h in heights:
+                tw, th = text_size(txt, h)
+                for ang, bw, bh in ((0.0, tw, th), (90.0, th, tw)):
+                    pos = scan(bw, bh)
+                    if pos:
+                        best = (pos[0], pos[1], h, ang, bw, bh)
+                        break
+                if best:
+                    break
+        if best is None:
+            self.note(f"CẢNH BÁO: {part.part_no} không đủ chỗ trống để khắc mã chi tiết cao "
+                      f"{fmt(ENGRAVE_MIN_HEIGHT)} mm (tối thiểu) — chọn vị trí khắc khi duyệt.")
+            return
+        x, y, h, ang, bw, bh = best
+        x, y = round(x, 2), round(y, 2)
+        depth = float(r.get("engrave_depth") or 0.3)
+        part.features.append(Feature(kind="engrave", side="top", x=x, y=y, width=h, depth=depth, text=txt, d=ang,
+                                     polygon=[(x, y), (x + bw, y), (x + bw, y + bh), (x, y + bh)],
+                                     note=f"Khắc chữ 1 nét \"{txt}\" cao {fmt(h)} mm, sâu {fmt(depth)} mm"
+                                          + (" (dọc)" if ang else "")))
+
     def finalize_part(self, part: JigPart, ol: SPoly) -> None:
         """Sắp xếp nguyên công, kiểm tra feature nằm trong biên, thêm profile."""
-        order = {"pocket": 0, "through_cut": 1, "hole": 2, "counterbore": 3, "slot": 4, "chamfer": 5}
+        self.add_engraving(part, ol)
+        order = {"pocket": 0, "through_cut": 1, "hole": 2, "counterbore": 3, "slot": 4, "chamfer": 5,
+                 "engrave": 6}
         part.features.sort(key=lambda f: (order.get(f.kind, 9), f.side != "top", f.depth))
         part.features.append(self.profile(ol, part.thickness))
         tol = ol.buffer(0.01)
@@ -712,7 +822,7 @@ class _Builder:
         occupied += self.add_locating_pins(part, seat_d)
         part.features += self.finger_notch_features(seat_d, avoid=unary_union(occupied) if occupied else None)
         occupied += [SPoly(f.polygon) for f in pocket_feats]
-        if r.get("holddown") == "clip" and r.get("clip_count", 0) > 0:
+        if not self.plate_only and r.get("holddown") == "clip" and r.get("clip_count", 0) > 0:
             self._clips(part, int(r["clip_count"]), 6.0, occupied)
 
         # tay cầm: rãnh thủng ở đầu/đuôi pallet
@@ -763,7 +873,9 @@ class _Builder:
         occupied += [SPoly(f.polygon) for f in part.features if f.kind == "pocket" and "móc tay" in f.note]
 
         # giữ PCB
-        if r.get("holddown") == "magnet":
+        if self.plate_only:
+            pass
+        elif r.get("holddown") == "magnet":
             md, mh = r["magnet_d"], r["magnet_h"]
             off = 7.0
             corners = [(self.bx0 - off, self.by0 + self.bh * 0.25), (self.bx0 - off, self.by0 + self.bh * 0.75),

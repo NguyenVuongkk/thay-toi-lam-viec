@@ -321,7 +321,7 @@ AUDIT_TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "orders": ("X.code", ("board_json",)),
     "customers": ("X.name", ()),
     "purchase_orders": ("X.code", ()),
-    "payments": ("ifnull((SELECT code FROM main.orders WHERE id=X.order_id),'')", ()),
+    "payments": ("ifnull((SELECT code FROM orders WHERE id=X.order_id),'')", ()),
     "deliveries": ("X.code", ()),
     "expenses": ("X.category", ()),
 }
@@ -504,7 +504,7 @@ class Database:
             snap = " || ".join(f"'{c}: ' || ifnull(X.{c},'') || char(10)" for c in cols
                                if c != "id" and c not in skip)
             refx = ref
-            ins = ("INSERT INTO main.audit_log(at,user,tbl,action,row_id,ref,changes) VALUES("
+            ins = ("INSERT INTO audit_log(at,user,tbl,action,row_id,ref,changes) VALUES("
                    "strftime('%Y-%m-%d %H:%M:%S','now','localtime'), app_user(), '{t}', '{a}', X.id, {r}, {c})")
             for ev, alias in (("INSERT", "NEW"), ("DELETE", "OLD")):
                 self.conn.execute(f"DROP TRIGGER IF EXISTS temp.audit_{table}_{ev.lower()}")

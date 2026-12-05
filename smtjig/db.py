@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS customers (
     phone TEXT DEFAULT '',
     contact TEXT DEFAULT '',
     tax_code TEXT DEFAULT '',
-    email TEXT DEFAULT ''
+    email TEXT DEFAULT '',
+    design_params TEXT DEFAULT ''       -- JSON tham số thiết kế mặc định riêng cho khách
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -420,10 +421,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "labor_cost_verified": "0",
     # --- bản vẽ (khung tên theo mẫu công ty)
     "drawing_designer": "Nguyễn Vương",
-    "drawing_paper": "auto",            # auto / A4 / A3 / A2 / A1 / A0
-    "drawing_frame_dxf": "1",           # 1 = DXF có khung tên
+    "drawing_paper": "A4",              # khổ giấy in bản vẽ DXF: A4 (mặc định) / A3
     "drawing_template_path": "",        # trống = mẫu có sẵn resources/templates/khung_ban_ve_mau.dxf
     "surface_treatment_map": "",        # ví dụ: Nhôm=Anode đen;POM=Không
+    "drawing_tech_notes": "",           # yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)
 }
 
 # Cột thêm sau (CSDL cũ được bổ sung khi mở) : bảng -> [(cột, kiểu)]
@@ -441,7 +442,8 @@ MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "cam_programs": [("clamps", "TEXT DEFAULT ''")],   # JSON vị trí đồ kẹp đã kiểm tra
     "materials": [("verified", "INTEGER DEFAULT 0")],       # 1 = giá/thông số cắt đã nhập số thật
     "production_jobs": [("actual_minutes", "REAL")],        # giờ máy thực tế (phút) cho cả việc
-    "customers": [("distance_km", "REAL DEFAULT 0")],       # khoảng cách giao hàng (km)
+    "customers": [("distance_km", "REAL DEFAULT 0"),        # khoảng cách giao hàng (km)
+                  ("design_params", "TEXT DEFAULT ''")],     # JSON tham số thiết kế mặc định của khách
     "orders": [("urgent_delivery", "INTEGER DEFAULT 0"),    # 1 = giao gấp (hỏa tốc)
                ("delivery_km", "REAL")],                    # km giao cho đơn này (mặc định theo khách)
 }

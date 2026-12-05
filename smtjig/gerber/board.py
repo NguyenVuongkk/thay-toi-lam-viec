@@ -417,8 +417,50 @@ def _rect(b) -> Polygon:
     return [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
 
 
+def _outline_from_regions(layers: list[GerberLayer], warns: list[str]) -> Optional[Polygon]:
+    """Lớp viền xuất dạng vùng tô (G36, nét viền đã đổi thành đa giác mảnh).
+
+    Gộp các vùng → đa giác vành; biên ngoài lùi vào nửa bề rộng nét = đường tâm viền.
+    """
+    try:
+        from shapely.geometry import Polygon as SP
+        from shapely.ops import unary_union
+    except ImportError:  # pragma: no cover
+        return None
+    polys = []
+    for L in layers:
+        for rg in L.regions:
+            if rg.dark and len(rg.points) >= 3:
+                g = SP(rg.points).buffer(0)
+                if not g.is_empty:
+                    polys.append(g)
+    if len(polys) < 2:
+        return None
+    u = unary_union([g.buffer(0.002) for g in polys])
+    gs = list(getattr(u, "geoms", [u]))
+    big = max(gs, key=lambda g: SP(g.exterior).area)
+    ext = SP(big.exterior)
+    if big.area > 0.5 * ext.area:          # vùng tô đặc (không phải nét viền) → không xử lý ở đây
+        return None
+    # bề rộng nét ≈ diện tích vành / nửa tổng chu vi (ngoài + trong)
+    per = big.exterior.length + sum(i.length for i in big.interiors)
+    w = 2 * big.area / per if per > 0 else 0.0
+    w = min(max(w, 0.0), 1.0)
+    g = ext.buffer(-w / 2, join_style="mitre") if w > 0.005 else ext
+    if g.is_empty:
+        return None
+    g = max(getattr(g, "geoms", [g]), key=lambda q: q.area).simplify(0.002)
+    warns.append(f"Lớp viền dạng vùng tô — đã lấy đường tâm nét (nét ~{w:.2f} mm)")
+    pts = [(round(x, 4), round(y, 4)) for x, y in list(g.exterior.coords)[:-1]]
+    return pts if polygon_area(pts) > 0 else pts[::-1]
+
+
 def build_outline(layers: list[GerberLayer], warns: list[str]) -> Optional[Polygon]:
     """Đường viền = vòng kín diện tích lớn nhất trong lớp outline."""
+    if any(len(L.regions) >= 2 for L in layers) and not any(L.draws for L in layers):
+        rg = _outline_from_regions(layers, warns)
+        if rg:
+            return rg
     polylines: list[list[Point]] = []
     for L in layers:
         polylines.extend(L.polylines(include_regions=True))
@@ -558,6 +600,14 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             L = parse_gerber(p)
             for f in L.flashes:
                 holes.append(Hole(f.x, f.y, round(f.w, 4), r != "drill_npth"))
+            for rg in L.regions:     # lỗ vẽ dạng vùng tô tròn
+                if not rg.dark or len(rg.points) < 3:
+                    continue
+                b = _bbox_pts(rg.points)
+                w, h = b[2] - b[0], b[3] - b[1]
+                if w > 0 and abs(w - h) < 0.05 * max(w, h) + 0.01:
+                    holes.append(Hole((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, round((w + h) / 2, 4),
+                                      r != "drill_npth"))
             continue
         hw: list[str] = []
         holes.extend(parse_excellon(p, hw, default_plated=dp))

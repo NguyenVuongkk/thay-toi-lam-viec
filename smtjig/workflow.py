@@ -146,7 +146,10 @@ def make_preliminary_design(db: Database, order_id: int, params: Optional[dict] 
     board = load_board(db, order_id)
     if board is None:
         raise ValueError("Đơn hàng chưa có dữ liệu bảng mạch (Gerber). Hãy nạp file trước.")
-    design = generate_design(board, o["jig_type"], o["code"], quantity=int(o["quantity"]), db=db, params=params)
+    # tham số: mặc định loại jig < mặc định của khách hàng < tham số nhập cho đơn này
+    merged = {**O.customer_design_params(db, o.get("customer_id")), **(params or {})}
+    design = generate_design(board, o["jig_type"], o["code"], quantity=int(o["quantity"]), db=db,
+                             params=merged or None)
     r = db.q1("SELECT COALESCE(MAX(version),0) v FROM designs WHERE order_id=?", (order_id,))
     ver = int(r["v"]) + 1
     ddir = O.order_dir(db, order_id) / "design"
@@ -346,6 +349,12 @@ def confirm_order(db: Database, order_id: int, unit_price: Optional[float] = Non
     O.set_status(db, order_id, "design_review", "khách đã đặt hàng")
 
 
+def drawing_info(db: Database, o: dict, design: JigDesign) -> dict:
+    """Thông tin khung tên bản vẽ DXF."""
+    from .design.drawing import dxf_info
+    return dxf_info(db, design, o)
+
+
 def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
     """Duyệt bản vẽ -> bóc tách chi tiết, xuất DXF + chương trình CNC, lập kế hoạch vật tư,
     tạo đơn mua hàng, tạo công việc và lập lịch máy."""
@@ -375,11 +384,12 @@ def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
 
     n_parts = n_progs = 0
     warns: list[str] = []
+    dinfo = drawing_info(db, o, design)
     for p in design.parts:
         dxf = None
         if p.make == "cnc":
             try:
-                dxf = str(export_part_dxf(p, dxf_dir / f"{p.part_no}.dxf", design, db))
+                dxf = str(export_part_dxf(p, dxf_dir / f"{p.part_no}.dxf", design, dinfo, db))
             except Exception as e:  # noqa: BLE001
                 warns.append(f"Lỗi xuất DXF {p.part_no}: {e}")
         pid = db.insert("jig_parts", order_id=order_id, design_id=drow["id"], part_no=p.part_no, name=p.name,

@@ -797,7 +797,7 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
         return segs
 
     if f.kind == "engrave":
-        if not f.text or f.width <= 0:
+        if (not f.text or f.width <= 0) and len(f.polygon) < 2:
             return segs
         from ..design.engrave import text_strokes
         tool = ctx.first_tool("chamfer") or ctx.first_tool("spot")
@@ -807,9 +807,14 @@ def plan_feature(f: Feature, idx: int, ctx: CamContext) -> list[Segment]:
         if tool is None:
             W.append(f"{name}: không có dao khắc (vát/định tâm) - bỏ qua khắc chữ.")
             return segs
-        strokes = text_strokes(f.text, f.x, f.y, f.width, f.d)   # font 1 nét: chạy dao theo tâm nét
         z = -abs(f.depth or 0.3)
-        lab = f"{name} KHAC 1 NET CAO {f.width:g} SAU {abs(z):g} DAO T{tool.t_no}"
+        if f.text and f.width > 0:
+            strokes = text_strokes(f.text, f.x, f.y, f.width, f.d)   # font 1 nét: chạy dao theo tâm nét
+            lab = f"{name} KHAC 1 NET CAO {f.width:g} SAU {abs(z):g} DAO T{tool.t_no}"
+        else:                                                         # khắc theo nét (mũi tên...)
+            pts = [tuple(q) for q in f.polygon]
+            strokes = [pts + [pts[0]] if len(pts) > 2 and pts[0] != pts[-1] else pts]
+            lab = f"{name} KHAC NET SAU {abs(z):g} DAO T{tool.t_no}"
 
         def build(pb, p):
             for st in strokes:

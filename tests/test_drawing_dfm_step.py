@@ -42,9 +42,11 @@ def test_choose_sheet():
 
 
 def test_dxf_has_title_block(board, tmp_path, db):
+    """DXF theo quy ước xưởng (dxf_drawing) — khung tên lấy từ Cài đặt: người thiết kế, xử lý bề mặt theo vật liệu."""
     import ezdxf
     from smtjig.design.drawing import export_design_dxf
     from smtjig.design.generator import generate_design
+    db.set_setting("company_name", "KANGTAIDA")
     db.set_setting("drawing_designer", "Trần Văn A")
     db.set_setting("surface_treatment_map", "Durostone=Phun cát")
     d = generate_design(board, "wave_pallet", "DH-2612-009", quantity=2, db=db)
@@ -52,13 +54,12 @@ def test_dxf_has_title_block(board, tmp_path, db):
     doc = ezdxf.readfile(path)
     texts = " | ".join(e.plain_text() for e in doc.modelspace().query("MTEXT"))
     for s in ("KANGTAIDA", "DH-2612-009-01", "DH-2612-009", "Trần Văn A", "Phun cát", "Durostone",
-              "Yêu cầu kỹ thuật"):
+              "Yêu cầu kỹ thuật", "A4 1:"):
         assert s in texts, s
-    assert "vật liệu" not in texts and "mã bản vẽ" not in texts     # chữ giữ chỗ đã thay
-    assert "KHUNG" in {l.dxf.name for l in doc.layers}
-    db.set_setting("drawing_frame_dxf", "0")
-    path2 = export_design_dxf(d, tmp_path / "nf", db=db)[0]
-    assert "KHUNG" not in {l.dxf.name for l in ezdxf.readfile(path2).layers}
+    assert "khung bv" in {l.dxf.name for l in doc.layers}
+    db.set_setting("drawing_paper", "A3")
+    path2 = export_design_dxf(d, tmp_path / "a3", db=db)[0]
+    assert "A3 1:" in " | ".join(e.plain_text() for e in ezdxf.readfile(path2).modelspace().query("MTEXT"))
 
 
 def test_pdf_title_block(board, tmp_path, db):

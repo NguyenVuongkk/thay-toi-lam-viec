@@ -326,3 +326,21 @@ def test_analyze_bad_files(tmp_path):
     (tmp_path / "b.drl").write_bytes(b"\x00\x00")
     b = analyze_board(list(tmp_path.iterdir()))
     assert b.warnings and not b.components
+
+
+def test_outline_from_thin_regions(tmp_path):
+    """Lớp viền xuất dạng vùng tô mảnh (nét đã đổi thành đa giác) → lấy đường tâm nét."""
+    from smtjig.gerber.board import analyze_board
+
+    def reg(x0, y0, x1, y1):
+        f = lambda v: f"{round(v * 1e5):d}"
+        return (f"G36*\nX{f(x0)}Y{f(y0)}D02*\nX{f(x1)}Y{f(y0)}D01*\nX{f(x1)}Y{f(y1)}D01*\n"
+                f"X{f(x0)}Y{f(y1)}D01*\nX{f(x0)}Y{f(y0)}D01*\nG37*\n")
+    w = 0.1
+    body = (reg(-w, -w, 80 + w, w) + reg(-w, 50 - w, 80 + w, 50 + w) +
+            reg(-w, -w, w, 50 + w) + reg(80 - w, -w, 80 + w, 50 + w))
+    (tmp_path / "outline").write_text("%FSLAX45Y45*%\n%MOMM*%\n%LPD*%\nG75*\n" + body + "M02*\n")
+    (tmp_path / "Top").write_text("%FSLAX45Y45*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX1000000Y1000000D03*\nM02*\n")
+    b = analyze_board([tmp_path / "outline", tmp_path / "Top"], thickness=1.0)
+    assert abs(b.width - 80) < 0.05 and abs(b.height - 50) < 0.05
+    assert not any("Không nhận diện" in w for w in b.warnings)

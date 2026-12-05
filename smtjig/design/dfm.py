@@ -184,6 +184,8 @@ def check_part(part: JigPart, s: dict, jig_type: str = "") -> list[DfmIssue]:
     for f, g, _ in cav:
         if f.kind == "hole" and (f.tolerance or "ép chốt" in f.note.lower()):
             continue
+        if getattr(f, "role", "") == "rail":     # bậc ray carrier SMT: cố ý mở ra mép jig
+            continue
         d = g.distance(edge) if outline.contains(g) else 0.0
         if d < 0.05 and open_ok:
             continue

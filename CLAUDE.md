@@ -11,6 +11,9 @@
 - `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định + `MIGRATIONS` (ALTER cột mới cho DB cũ) + nhật ký thao tác (bảng `audit_log`, ghi bằng TEMP trigger cho các bảng trong `AUDIT_TABLES`; người thao tác = cài đặt `operator_name` hoặc user Windows).
 - `datasafety.py` sao lưu/khôi phục .zip (DB + files/), tự sao lưu mỗi ngày, `check_and_repair()` chạy trước khi mở DB lúc khởi động. UI: `ui/page_datasafety.py` (tab Cài đặt → Dữ liệu & sao lưu).
 - `costdata.py` số giả định/số thật (cột `verified`), xuất/nhập bảng giá Excel · `planning/actuals.py` giờ thực tế + hệ số (`est_minutes` luôn là số gốc, hệ số nhân ở báo giá & `_Planner`) · `planning/risk.py` cảnh báo trễ hạn.
+- Loại `smt_carrier` (Carrier SMT): kích thước jig theo khách (`jig_w/jig_h`), tự xoay PCB, ray mặt sau (`rail_*`), hốc hạ PCB sâu = PCB−0.1, khoét thủng + gân, hốc móc tay chữ nhật, khắc chữ (`engrave_code`).
+- Tham số theo khách hàng: `customers.design_params` (JSON) — gộp: mặc định loại jig < khách < đơn.
+- Bản vẽ DXF: `design/dxf_drawing.py` — hình 1:1, khung A4 (mặc định, setting `drawing_paper`) phóng hệ số s, in Plot scale 1:s; carrier SMT lề PCB→mép jig ≥25 mm; layer F<sâu>/B<sâu>/THR/"cnc khac chu"/"phoi day T"/98/DIM; màu cố định: biên 1, hạ PCB 7, thủng 6, tâm 8, ray 32, tay cầm 5, kích thước 5, khắc 11, hốc khác 3,4,9…; KHÔNG dùng màu 2. Khung tên DXF lấy giá trị từ Cài đặt (`drawing_designer`, `surface_treatment_map`, `drawing_tech_notes`) qua `drawing.dxf_info()`; bản vẽ PDF dùng khung tên mẫu công ty (`titleblock.py`). Chữ khắc mọi loại jig: Feature engrave (x,y góc dưới-trái, width = cao chữ, polygon = khung bao), vẽ/G-code bằng font 1 nét.
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.

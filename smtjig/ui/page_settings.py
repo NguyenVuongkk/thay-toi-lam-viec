@@ -306,7 +306,8 @@ def _verified(v: Any) -> str:
 WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 COMPANY_FIELDS = [("company_name", "Tên công ty"), ("company_address", "Địa chỉ"),
                   ("company_phone", "Điện thoại"), ("company_tax_code", "Mã số thuế"),
-                  ("company_email", "Email"), ("company_bank", "Tài khoản ngân hàng")]
+                  ("company_email", "Email"), ("company_bank", "Tài khoản ngân hàng"),
+                  ("drawing_tech_notes", "Yêu cầu kỹ thuật trên bản vẽ (rỗng = mặc định)")]
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_]{1,8}$")
 
 
@@ -479,8 +480,7 @@ class SettingsPage(QWidget):
         ("dfm_pin_engage_factor", "Chiều dài ép chốt ≥ hệ số × Ø", 0.5, 5, 2, 0.1, " ×Ø"),
         ("dfm_pin_edge_factor", "Vách lỗ chốt/bạc tới mép ≥ hệ số × Ø", 0.0, 5, 2, 0.1, " ×Ø"),
     ]
-    PAPERS = [("auto", "Tự chọn theo kích thước chi tiết"), ("A4", "A4 ngang"), ("A3", "A3 ngang"),
-              ("A2", "A2 ngang"), ("A1", "A1 ngang"), ("A0", "A0 ngang")]
+    PAPERS = [("A4", "A4 ngang (mặc định)"), ("A3", "A3 ngang")]
 
     def _build_drawing(self) -> QWidget:
         outer = QWidget()
@@ -501,14 +501,12 @@ class SettingsPage(QWidget):
         for k, label in self.PAPERS:
             self.dr_paper.addItem(label, k)
         form.addRow("Khổ giấy DXF:", self.dr_paper)
-        self.dr_frame = QCheckBox("Vẽ khung + khung tên trong file DXF chi tiết (layer KHUNG)")
-        form.addRow("", self.dr_frame)
         hb = QHBoxLayout()
         self.dr_tpl = QLineEdit()
         self.dr_tpl.setPlaceholderText("Để trống = mẫu KANGTAIDA có sẵn")
         hb.addWidget(self.dr_tpl, 1)
         hb.addWidget(_btn("Chọn file…", self._pick_template))
-        form.addRow("File mẫu khung (DXF):", hb)
+        form.addRow("File mẫu khung tên (bản vẽ PDF):", hb)
         self.dr_surface = QLineEdit()
         self.dr_surface.setPlaceholderText("VD: Nhôm=Anode đen;POM=Không;Durostone=Không")
         form.addRow("Xử lý bề mặt theo vật liệu:", self.dr_surface)
@@ -551,9 +549,8 @@ class SettingsPage(QWidget):
     def _load_drawing(self) -> None:
         g = self.db.get_setting
         self.dr_designer.setText(g("drawing_designer", ""))
-        i = self.dr_paper.findData(g("drawing_paper", "auto"))
+        i = self.dr_paper.findData((g("drawing_paper", "A4") or "A4").upper())
         self.dr_paper.setCurrentIndex(max(0, i))
-        self.dr_frame.setChecked(g("drawing_frame_dxf", "1") not in ("0", "false"))
         self.dr_tpl.setText(g("drawing_template_path", ""))
         self.dr_surface.setText(g("surface_treatment_map", ""))
         self.dfm_enabled.setChecked(g("dfm_enabled", "1") not in ("0", "false"))
@@ -578,7 +575,6 @@ class SettingsPage(QWidget):
         s = self.db.set_setting
         s("drawing_designer", self.dr_designer.text().strip())
         s("drawing_paper", self.dr_paper.currentData())
-        s("drawing_frame_dxf", "1" if self.dr_frame.isChecked() else "0")
         s("drawing_template_path", tpl)
         s("surface_treatment_map", self.dr_surface.text().strip())
         s("dfm_enabled", "1" if self.dfm_enabled.isChecked() else "0")

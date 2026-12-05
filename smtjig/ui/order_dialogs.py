@@ -700,11 +700,29 @@ class OrderDialog(QDialog, TaskRunner):
         self.setModal(False)
         self.resize(1400, 900)
         self._build()
+        self._apply_permissions()
         self.reload()
         if tab is not None:
             self.tabs.setCurrentIndex(tab)
         if import_paths:
             QTimer.singleShot(50, lambda: self.start_import(import_paths, thickness or self._default_thick))
+
+    # nút -> quyền cần có (không có quyền thì ẩn nút; nghiệp vụ cũng kiểm tra lại)
+    PERM_BUTTONS = {
+        "order.design": ("b_import", "b_dims", "b_photo", "b_align", "b_save_cust", "b_defaults", "b_design",
+                         "b_step", "b_approve", "b_revise"),
+        "order.quote": ("b_estimate", "b_use_sugg", "b_quote_pdf", "b_confirm"),
+        "order.create": ("b_save_info",),
+        "order.deliver": ("b_deliver", "b_pay"),
+    }
+
+    def _apply_permissions(self) -> None:
+        from ..auth import can
+        for perm, names in self.PERM_BUTTONS.items():
+            if not can(self.db, perm):
+                for n in names:
+                    if hasattr(self, n):
+                        getattr(self, n).setVisible(False)
 
     # ------------------------------------------------------------------ khung
     def _build(self) -> None:

@@ -27,6 +27,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
+from ..auth import require as _require
 from ..db import Database, now_str
 from ..documents.fmt import minutes_text, num, parse_date, parse_dt, vn_date, vn_datetime
 from .calendar import WorkCalendar, get_calendar
@@ -553,6 +554,7 @@ def _order_jobs(db: Database, order_id: int) -> list[Any]:
 
 
 def start_job(db: Database, job_id: int, operator: str = "") -> None:
+    _require(db, "prod.run")
     j = db.q1("SELECT * FROM production_jobs WHERE id=?", (job_id,))
     if not j:
         raise KeyError(f"Không tìm thấy công việc id={job_id}")
@@ -588,6 +590,7 @@ def start_job(db: Database, job_id: int, operator: str = "") -> None:
 def finish_job(db: Database, job_id: int, actual_minutes: Optional[float] = None) -> None:
     """Báo xong việc. actual_minutes: giờ thực tế (phút, cả việc) người dùng nhập; None = tự đo
     từ lúc bấm Bắt đầu đến lúc Hoàn thành (theo lịch làm việc). Số thực tế dùng để tự chỉnh hệ số."""
+    _require(db, "prod.run")
     from ..orders import set_status
     from .actuals import measured_minutes, record_actual
     j = db.q1("SELECT * FROM production_jobs WHERE id=?", (job_id,))

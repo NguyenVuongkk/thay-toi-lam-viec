@@ -1,0 +1,5 @@
+# File Gerber cua khach KHONG duoc day len kho cong khai (bao mat thiet ke cua khach).
+# Neu kho da chuyen sang private va muon CI chay bo test that: xoa 2 dong duoi.
+*
+!.gitignore
+!README.md

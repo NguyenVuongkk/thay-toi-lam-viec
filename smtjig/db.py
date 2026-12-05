@@ -420,6 +420,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "backup_keep": "30",                # số bản tự động giữ lại
     "backup_dir": "",                   # trống = <thư mục dữ liệu>\\backups
     "last_auto_backup": "",
+    # --- cập nhật phần mềm (smtjig/updater.py)
+    "update_auto": "1",                 # tự kiểm tra bản mới khi mở phần mềm (1 lần/ngày)
+    "update_source": "github:NguyenVuongkk/thay-toi-lam-viec",  # hoặc http(s)://.../latest.json, hoặc \\\\may-chu\\thu-muc
     "data_root": "",                    # thư mục dữ liệu lần mở trước (tự sửa đường dẫn khi chuyển)
     # --- CAM: an toàn & kiểm tra chương trình
     "cam_clear_z": "10",                # Z an toàn chạy nhanh (tăng nếu đồ kẹp cao)

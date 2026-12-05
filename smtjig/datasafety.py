@@ -309,9 +309,11 @@ def check_and_repair(path: Path, backup_folder: str = "") -> CheckReport:
         fixed = False
         try:
             c = sqlite3.connect(str(path))
-            c.execute("REINDEX")
-            c.commit()
-            c.close()
+            try:                                  # luôn đóng kết nối: Windows khóa file đang mở
+                c.execute("REINDEX")
+                c.commit()
+            finally:
+                c.close()
             fixed = integrity_ok(path)[0]
             if fixed:
                 rep.add("Đã sửa bằng cách dựng lại chỉ mục (REINDEX).")

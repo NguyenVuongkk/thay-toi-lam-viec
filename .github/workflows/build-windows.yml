@@ -28,7 +28,7 @@ jobs:
           python-version: "3.12"
       - name: Cai thu vien do hoa cho Qt (offscreen)
         run: bash scripts/cai_thu_vien_linux.sh
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt -r requirements-3d.txt pytest   # test ca phan 3D (tam gac, chua dong goi)
       - name: Chay toan bo test (gom test giao dien)
         env:
           QT_QPA_PLATFORM: offscreen
@@ -55,7 +55,7 @@ jobs:
           if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
             Write-Error "Tag ${{ github.ref_name }} khac phien ban trong smtjig/__init__.py (v$v)"; exit 1
           }
-      - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" --collect-all OCP run.py
+      - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" run.py
       - name: Thu gon ban dong goi (bo thu vien khong dung -> tai nhanh hon)
         run: python installer/thu_gon.py dist/SMTJigManager
       - name: Mo thu file exe (selftest)

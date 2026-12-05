@@ -1,0 +1,3 @@
+# Phan 3D/STEP (OpenCascade, ~170 MB) - TAM GAC, khong dong goi vao ban cai.
+# Cai them khi can thu: pip install -r requirements-3d.txt
+cadquery-ocp-novtk>=7.7

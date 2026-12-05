@@ -631,6 +631,9 @@ class OrderDialog(QDialog, TaskRunner):
         lh = QVBoxLayout(gh)
         self.t_hist = make_table([("at", "Thời điểm", fmt_dt), ("event", "Sự kiện")])
         lh.addWidget(self.t_hist)
+        ba = _btn("Nhật ký sửa đổi (ai sửa, lúc nào)...")
+        ba.clicked.connect(self.show_audit)
+        lh.addWidget(ba)
         right.addWidget(gh, 3)
         gf = QGroupBox("Tệp đính kèm")
         lf = QVBoxLayout(gf)
@@ -651,6 +654,10 @@ class OrderDialog(QDialog, TaskRunner):
         right.addWidget(gf, 2)
         h.addLayout(right, 5)
         return w
+
+    def show_audit(self) -> None:
+        from .page_datasafety import order_audit_dialog
+        order_audit_dialog(self, self.db, self.order_id).exec()
 
     def _open_selected_file(self) -> None:
         r = self.t_files.selected_row()

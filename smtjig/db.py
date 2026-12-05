@@ -285,7 +285,54 @@ CREATE TABLE IF NOT EXISTS expenses (
     po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL,
     note TEXT DEFAULT ''
 );
+
+-- Nhật ký thao tác: ai sửa gì, lúc nào (ghi tự động bằng trigger tạm + ghi tay qua log_action)
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    user TEXT NOT NULL DEFAULT '',
+    tbl TEXT NOT NULL,                  -- bảng: orders / customers / ... hoặc 'backup', 'restore'
+    action TEXT NOT NULL,               -- insert / update / delete / backup / restore / ...
+    row_id INTEGER,
+    ref TEXT DEFAULT '',                -- mã đơn / tên khách ... để tìm nhanh
+    changes TEXT DEFAULT ''             -- "cot: cu -> moi" mỗi dòng một thay đổi
+);
+CREATE INDEX IF NOT EXISTS ix_audit_ref ON audit_log(tbl, row_id);
+CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
 """
+
+# Bảng được ghi nhật ký tự động: bảng -> (biểu thức mã tham chiếu, cột bỏ qua khi so sánh)
+AUDIT_TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "orders": ("X.code", ("board_json",)),
+    "customers": ("X.name", ()),
+    "purchase_orders": ("X.code", ()),
+    "payments": ("ifnull((SELECT code FROM main.orders WHERE id=X.order_id),'')", ()),
+    "deliveries": ("X.code", ()),
+    "expenses": ("X.category", ()),
+}
+
+# Tên cột tiếng Việt hiển thị trong nhật ký
+AUDIT_LABELS: dict[str, str] = {
+    "code": "Mã", "customer_id": "Khách hàng", "jig_type": "Loại jig", "quantity": "Số lượng",
+    "board_name": "Tên bo", "unit_price": "Đơn giá", "est_cost": "Giá vốn ƯT", "status": "Trạng thái",
+    "requested_date": "Ngày khách YC", "promised_date": "Ngày hứa giao", "confirmed_at": "Ngày chốt",
+    "design_approved_at": "Ngày duyệt BV", "delivered_at": "Ngày giao", "notes": "Ghi chú", "note": "Ghi chú",
+    "name": "Tên", "address": "Địa chỉ", "phone": "Điện thoại", "contact": "Liên hệ", "tax_code": "MST",
+    "email": "Email", "amount": "Số tiền", "paid_at": "Ngày TT", "qty": "Số lượng", "receiver": "Người nhận",
+    "supplier_id": "Nhà CC", "expected_date": "Ngày dự kiến", "sent_at": "Ngày gửi", "category": "Loại",
+    "spent_at": "Ngày chi", "order_id": "Đơn hàng", "board_json": "Dữ liệu bảng mạch",
+}
+TABLE_LABELS = {"orders": "Đơn hàng / báo giá", "customers": "Khách hàng", "purchase_orders": "Đơn mua hàng",
+                "payments": "Thanh toán", "deliveries": "Giao hàng", "expenses": "Chi phí",
+                "backup": "Sao lưu", "restore": "Khôi phục", "system": "Hệ thống"}
+
+
+def os_user() -> str:
+    try:
+        import getpass
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001
+        return os.environ.get("USERNAME") or os.environ.get("USER") or "?"
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "company_name": "CÔNG TY TNHH ...",
@@ -315,6 +362,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "sched_group_window_days": "2",
     "qc_minutes_base": "20",
     "qc_minutes_per_set": "10",
+    "operator_name": "",               # người thao tác (trống = tên đăng nhập Windows)
+    "backup_auto": "1",                 # tự sao lưu mỗi ngày
+    "backup_keep": "30",                # số bản tự động giữ lại
+    "backup_dir": "",                   # trống = <thư mục dữ liệu>\\backups
+    "last_auto_backup": "",
 }
 
 
@@ -322,11 +374,90 @@ class Database:
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._connect()
+        self._seed()
+
+    def _connect(self) -> None:
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
-        self._seed()
+        if self.conn.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
+            # CSDL cũ: bổ sung các khóa cài đặt mới (không ghi đè giá trị người dùng đã nhập)
+            self.conn.executemany("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
+                                  DEFAULT_SETTINGS.items())
+            self.conn.commit()
+        self.conn.create_function("app_user", 0, lambda: self.user)
+        self._install_audit_triggers()
+
+    def reopen(self) -> None:
+        """Mở lại kết nối (sau khi khôi phục sao lưu)."""
+        try:
+            self.conn.close()
+        except sqlite3.Error:
+            pass
+        self._connect()
+
+    # ------------------------------------------------------------ nhật ký thao tác
+    @property
+    def user(self) -> str:
+        try:
+            r = self.conn.execute("SELECT value FROM settings WHERE key='operator_name'").fetchone()
+        except sqlite3.Error:
+            r = None
+        return (r[0] if r and r[0] else "") or os_user()
+
+    def _install_audit_triggers(self) -> None:
+        """Trigger TEMP (chỉ tồn tại trong kết nối này) nên CSDL vẫn mở được bằng công cụ khác."""
+        for table, (ref, skip) in AUDIT_TABLES.items():
+            cols = [r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")]
+            if not cols:
+                continue
+            diff = " || ".join(
+                f"CASE WHEN OLD.{c} IS NOT NEW.{c} THEN '{c}: ' || "
+                + ("'(đã thay đổi)'" if c in skip else f"ifnull(OLD.{c},'') || ' -> ' || ifnull(NEW.{c},'')")
+                + " || char(10) ELSE '' END"
+                for c in cols if c != "id")
+            snap = " || ".join(f"'{c}: ' || ifnull(X.{c},'') || char(10)" for c in cols
+                               if c != "id" and c not in skip)
+            refx = ref
+            ins = ("INSERT INTO main.audit_log(at,user,tbl,action,row_id,ref,changes) VALUES("
+                   "strftime('%Y-%m-%d %H:%M:%S','now','localtime'), app_user(), '{t}', '{a}', X.id, {r}, {c})")
+            for ev, alias in (("INSERT", "NEW"), ("DELETE", "OLD")):
+                self.conn.execute(f"DROP TRIGGER IF EXISTS temp.audit_{table}_{ev.lower()}")
+                body = ins.format(t=table, a=ev.lower(), r=refx, c=snap).replace("X.", f"{alias}.")
+                self.conn.execute(f"CREATE TEMP TRIGGER audit_{table}_{ev.lower()} AFTER {ev} ON main.{table} "
+                                  f"BEGIN {body}; END")
+            self.conn.execute(f"DROP TRIGGER IF EXISTS temp.audit_{table}_update")
+            body = ins.format(t=table, a="update", r=refx, c=f"({diff})").replace("X.", "NEW.")
+            self.conn.execute(f"CREATE TEMP TRIGGER audit_{table}_update AFTER UPDATE ON main.{table} "
+                              f"WHEN ({diff}) <> '' BEGIN {body}; END")
+
+    def log_action(self, tbl: str, action: str, row_id: Optional[int] = None, ref: str = "",
+                   changes: str = "") -> None:
+        """Ghi tay một dòng nhật ký (vd: xuất báo giá PDF, sao lưu, khôi phục)."""
+        if not action:
+            action, tbl = tbl, ("system" if tbl not in TABLE_LABELS else tbl)
+        self.x("INSERT INTO audit_log(at,user,tbl,action,row_id,ref,changes) VALUES(?,?,?,?,?,?,?)",
+               (now_str(), self.user, tbl, action, row_id, ref, changes))
+
+    def audit(self, tbl: Optional[str] = None, row_id: Optional[int] = None, text: str = "",
+              date_from: str = "", date_to: str = "", limit: int = 2000) -> list[dict]:
+        sql, p = "SELECT * FROM audit_log WHERE 1=1", []
+        if tbl:
+            sql += " AND tbl=?"; p.append(tbl)  # noqa: E702
+        if row_id is not None:
+            sql += " AND row_id=?"; p.append(row_id)  # noqa: E702
+        if text:
+            sql += " AND (ref LIKE ? OR user LIKE ? OR changes LIKE ?)"
+            p += [f"%{text}%"] * 3
+        if date_from:
+            sql += " AND at>=?"; p.append(date_from)  # noqa: E702
+        if date_to:
+            sql += " AND at<=?"; p.append(date_to + " 23:59:59")  # noqa: E702
+        sql += " ORDER BY id DESC LIMIT ?"
+        p.append(limit)
+        return [dict(r) for r in self.q(sql, p)]
 
     @property
     def data_dir(self) -> Path:

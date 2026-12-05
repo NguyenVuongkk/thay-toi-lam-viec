@@ -9,7 +9,8 @@
 ## Cấu trúc
 - `smtjig/workflow.py` — luồng tổng: nhận đơn → nạp Gerber → xác nhận kích thước linh kiện (tự học) → thiết kế sơ bộ → ước tính ngày giao → báo giá → duyệt → bóc tách/DXF/CNC/vật tư/PO/lịch máy → giao hàng.
 - `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
-- `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định.
+- `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định + nhật ký thao tác (bảng `audit_log`, ghi bằng TEMP trigger cho các bảng trong `AUDIT_TABLES`; người thao tác = cài đặt `operator_name` hoặc user Windows).
+- `datasafety.py` sao lưu/khôi phục .zip (DB + files/), tự sao lưu mỗi ngày, `check_and_repair()` chạy trước khi mở DB lúc khởi động. UI: `ui/page_datasafety.py` (tab Cài đặt → Dữ liệu & sao lưu).
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.

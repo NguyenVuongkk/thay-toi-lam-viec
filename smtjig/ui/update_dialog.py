@@ -111,9 +111,22 @@ def install_update(parent: QWidget, db: Database, info: updater.UpdateInfo) -> N
     prog.setWindowModality(Qt.WindowModal)
     prog.setMinimumDuration(0)
 
+    import time
+    t0, got0 = time.monotonic(), [None]
+
     def on_progress(got: int, total: int) -> None:
+        if got0[0] is None:
+            got0[0] = got                      # phần đã tải lần trước (tải tiếp)
         if total:
             prog.setValue(int(got * 100 / total))
+        dt = time.monotonic() - t0
+        speed = (got - got0[0]) / dt if dt > 0.5 else 0
+        txt = f"Đang tải bộ cài: {got / 1048576:.1f}" + (f" / {total / 1048576:.1f}" if total else "") + " MB"
+        if speed > 0:
+            txt += f"\nTốc độ {speed / 1048576:.2f} MB/s"
+            if total:
+                txt += f" — còn khoảng {int((total - got) / speed)} giây"
+        prog.setLabelText(txt + f"\n({updater.SEGMENTS} luồng song song; bị ngắt thì lần sau tải tiếp)")
         QApplication.processEvents()
         if prog.wasCanceled():
             raise InterruptedError("Đã hủy tải.")

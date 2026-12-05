@@ -15,6 +15,14 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 Kiểm tra tay hoặc đổi nguồn: menu **Trợ giúp → Kiểm tra bản cập nhật...**. Xưởng không có Internet: chép
 `SMTJigManager-Setup-x.y.z.exe` + `latest.json` lên ổ mạng chung, nhập đường dẫn thư mục đó làm "Nguồn cập nhật".
 
+**Tải chậm?** (đường truyền quốc tế tới GitHub ở Việt Nam hay chậm)
+- Cập nhật trong phần mềm đã tự tải **6 luồng song song** và **tải tiếp** khi mạng đứt / bấm Hủy (lần sau không tải lại từ đầu).
+- Tải bằng trình duyệt: dùng trình quản lý tải nhiều luồng (IDM, Free Download Manager) — nhanh gấp nhiều lần.
+- Chọn file **Setup .exe** (nhỏ hơn file .zip khoảng 30%).
+- Nhiều máy trong xưởng: chỉ **1 máy tải**, chép `SMTJigManager-Setup-x.y.z.exe` + `latest.json` lên ổ mạng chung,
+  các máy khác đặt "Nguồn cập nhật" là thư mục đó → cập nhật qua mạng LAN trong vài giây.
+- Vẫn chậm: thử đổi DNS máy tính sang 1.1.1.1 hoặc 8.8.8.8.
+
 **Cách 1 — chạy từ mã nguồn (dễ cập nhật, sửa đổi):**
 1. Cài Python 3.12 từ https://www.python.org/downloads/. Khi cài, **tick "Add python.exe to PATH"**.
 2. Giải nén thư mục `smtjig_app` vào ví dụ `D:\SMTJigManager`.

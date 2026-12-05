@@ -106,3 +106,130 @@ def test_ui_update_dialog(db, tmp_path, monkeypatch):
     assert db.get_setting("update_auto") == "0" and db.get_setting("update_source") == str(share)
     dlg.source.setText(str(tmp_path / "khong_co"))
     assert dlg.check_now() is None and "Không kiểm tra được" in dlg.status.text()
+
+
+# ------------------------------------------------------------------ tải nhiều luồng + tải tiếp
+class _Srv:
+    """Máy chủ HTTP cục bộ: hỗ trợ Range; `flaky` = ngắt kết nối sau ~300 KB mỗi lần (mạng chập chờn)."""
+
+    def __init__(self, data: bytes, ranges=True, flaky=False):
+        import http.server
+        import threading
+        srv = self
+        self.data, self.ranges, self.flaky, self.requests = data, ranges, flaky, []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/file.exe")
+                    self.end_headers()
+                    return
+                rng = self.headers.get("Range")
+                srv.requests.append(rng)
+                d, start, end = srv.data, 0, len(srv.data) - 1
+                if rng and srv.ranges:
+                    a, b = rng.split("=")[1].split("-")
+                    start, end = int(a), int(b) if b else len(d) - 1
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(d)}")
+                else:
+                    self.send_response(200)
+                body = d[start:end + 1]
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if srv.flaky and len(body) > 300_000:
+                    self.wfile.write(body[:300_000])
+                    self.wfile.flush()
+                    self.connection.shutdown(2)       # đứt giữa chừng
+                    return
+                self.wfile.write(body)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}"
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+@pytest.fixture
+def blob():
+    import os as _os
+    return _os.urandom(9 * 1024 * 1024 + 12345)
+
+
+def test_parallel_download(tmp_path, blob, monkeypatch):
+    monkeypatch.setattr(U, "MIN_SEGMENT", 1024 * 1024)
+    s = _Srv(blob)
+    try:
+        seen = []
+        out = U.download(U.UpdateInfo("9.0", url=s.url + "/redirect"), tmp_path,
+                         progress=lambda g, t: seen.append((g, t)))
+        assert out.read_bytes() == blob and seen[-1] == (len(blob), len(blob))
+        assert len([r for r in s.requests if r and r != "bytes=0-0"]) == U.SEGMENTS   # 6 đoạn song song
+        assert not list(tmp_path.glob("*.part*"))
+    finally:
+        s.close()
+
+
+def test_download_resumes_on_flaky_network(tmp_path, blob, monkeypatch):
+    monkeypatch.setattr(U, "MIN_SEGMENT", 1024 * 1024)
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+    s = _Srv(blob, flaky=True)
+    try:
+        out = U.download(U.UpdateInfo("9.1", url=s.url + "/file.exe"), tmp_path)
+        assert out.read_bytes() == blob
+        assert len(s.requests) > U.SEGMENTS + 1           # có tải tiếp sau khi đứt
+    finally:
+        s.close()
+
+
+def test_download_cancel_then_continue(tmp_path, blob, monkeypatch):
+    monkeypatch.setattr(U, "MIN_SEGMENT", 1024 * 1024)
+    s = _Srv(blob)
+    try:
+        info = U.UpdateInfo("9.2", url=s.url + "/file.exe")
+
+        def cancel(g, t):
+            if g > 1024 * 1024:
+                raise InterruptedError
+        with pytest.raises(InterruptedError):
+            U.download(info, tmp_path, progress=cancel)
+        assert list(tmp_path.glob("*.part.*"))               # giữ phần đã tải
+        first = []
+        out = U.download(info, tmp_path, progress=lambda g, t: first.append(g))
+        assert out.read_bytes() == blob and first[0] > 0       # bắt đầu từ phần đã có
+    finally:
+        s.close()
+
+
+def test_download_without_range_support(tmp_path, blob):
+    s = _Srv(blob, ranges=False)
+    try:
+        out = U.download(U.UpdateInfo("9.3", url=s.url + "/file.exe"), tmp_path)
+        assert out.read_bytes() == blob
+    finally:
+        s.close()
+
+
+def test_thu_gon_removes_unused_libs(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "thu_gon", Path(__file__).resolve().parents[1] / "installer" / "thu_gon.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    base = tmp_path / "SMTJigManager" / "_internal"
+    keep = ["PySide6/Qt6Core.dll", "PySide6/Qt6Widgets.dll", "PySide6/plugins/platforms/qwindows.dll",
+            "PIL/_imaging.pyd", "libssl-3.dll"]
+    drop = ["PySide6/opengl32sw.dll", "PySide6/Qt6Quick.dll", "PySide6/Qt6QmlModels.dll",
+            "PySide6/Qt6Pdf.dll", "PySide6/translations/qt_de.qm", "PIL/_avif.cp312-win_amd64.pyd"]
+    for f in keep + drop:
+        (base / f).parent.mkdir(parents=True, exist_ok=True)
+        (base / f).write_bytes(b"x" * 1000)
+    assert m.main(["x", str(tmp_path / "SMTJigManager")]) == 0
+    assert all((base / f).exists() for f in keep)
+    assert not any((base / f).exists() for f in drop) and not (base / "PySide6/translations").exists()

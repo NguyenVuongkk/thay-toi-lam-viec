@@ -315,7 +315,22 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "sched_group_window_days": "2",
     "qc_minutes_base": "20",
     "qc_minutes_per_set": "10",
+    # Hệ số thời gian thực tế / dự kiến (tự học từ giờ máy thực tế)
+    "time_factor_machining": "1",
+    "time_factor_assembly": "1",
+    "auto_calibrate": "1",              # 1 = tự chỉnh hệ số sau mỗi việc hoàn thành
+    "calibrate_min_samples": "3",       # số việc tối thiểu trước khi tự chỉnh
+    "calibrate_window": "30",           # lấy N việc gần nhất
+    "late_warn_days": "2",              # cảnh báo khi dự kiến giao sát hạn <= N ngày làm việc
+    "labor_cost_verified": "0",
 }
+
+# Cột thêm sau phiên bản đầu (tự ALTER khi mở DB cũ)
+MIGRATIONS: list[tuple[str, str, str]] = [
+    ("materials", "verified", "INTEGER DEFAULT 0"),          # 1 = giá/thông số cắt đã nhập số thật
+    ("machines", "verified", "INTEGER DEFAULT 0"),
+    ("production_jobs", "actual_minutes", "REAL"),           # giờ máy thực tế (phút) cho cả việc
+]
 
 
 class Database:
@@ -326,6 +341,7 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._seed()
 
     @property
@@ -378,9 +394,19 @@ class Database:
     def close(self) -> None:
         self.conn.close()
 
-    # ------------------------------------------------------------ seed
+    # ------------------------------------------------------------ migrate / seed
+    def _migrate(self) -> None:
+        for table, col, decl in MIGRATIONS:
+            cols = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        self.conn.commit()
+
     def _seed(self) -> None:
         if self.q1("SELECT 1 FROM settings LIMIT 1"):
+            for k, v in DEFAULT_SETTINGS.items():   # khóa cài đặt mới của bản cập nhật
+                self.conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+            self.conn.commit()
             return
         for k, v in DEFAULT_SETTINGS.items():
             self.conn.execute("INSERT INTO settings(key,value) VALUES(?,?)", (k, v))

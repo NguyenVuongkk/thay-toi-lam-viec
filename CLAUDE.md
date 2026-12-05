@@ -8,7 +8,8 @@
 ## Cấu trúc
 - `smtjig/workflow.py` — luồng tổng: nhận đơn → nạp Gerber → xác nhận kích thước linh kiện (tự học) → thiết kế sơ bộ → ước tính ngày giao → báo giá → duyệt → bóc tách/DXF/CNC/vật tư/PO/lịch máy → giao hàng.
 - `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
-- `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định.
+- `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định + `MIGRATIONS` (ALTER cột mới cho DB cũ).
+- `costdata.py` số giả định/số thật (cột `verified`), xuất/nhập bảng giá Excel · `planning/actuals.py` giờ thực tế + hệ số (`est_minutes` luôn là số gốc, hệ số nhân ở báo giá & `_Planner`) · `planning/risk.py` cảnh báo trễ hạn.
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.
@@ -16,4 +17,4 @@
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Hạn chế đã biết
-Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.
+Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi mặc định là giả định (đánh dấu `verified=0`, có cảnh báo) cho tới khi người dùng nhập số thật.

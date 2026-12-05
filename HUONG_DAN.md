@@ -31,6 +31,30 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 - **Vật liệu:** giá phôi (VND/dm³), tốc độ cắt. Các số mặc định chỉ là giả định.
 - **Lịch làm việc:** giờ làm/ngày, số ca, ngày nghỉ, chi phí nhân công, % lợi nhuận mục tiêu.
 
+### Nhập số thật thay số giả định
+- Cột **Số liệu** ở tab *Máy CNC* và *Vật liệu* ghi «⚠ GIẢ ĐỊNH» cho các số mẫu lúc cài đặt. Khi anh sửa
+  một dòng rồi bấm Lưu, dòng đó chuyển thành «Số thật». Bấm Lưu ở tab *Lịch làm việc & chi phí* thì chi phí
+  nhân công cũng được tính là số thật.
+- Nhập nhanh nhiều dòng: tab *Vật liệu* → **Xuất bảng giá Excel...**, sửa giá phôi, vc, fz, ap (sheet «Vat lieu»)
+  và đơn giá giờ máy (sheet «May») → **Nhập bảng giá từ Excel/CSV...**. Ô để trống thì giữ số cũ. Số cũ đã đúng
+  thì ghi `DA NHAP` ở cột «Trang thai». Số có thể viết kiểu `350.000` hoặc `0,03`.
+- Khi còn số giả định, phần ước tính báo giá và trang Tổng quan sẽ hiện cảnh báo.
+
+### Giờ máy thực tế và hệ số báo giá
+- Khi bấm **Hoàn thành**, phần mềm hỏi giờ máy thực tế của cả việc. Nếu công nhân đã bấm *Bắt đầu*, ô này
+  điền sẵn thời gian đo được (theo giờ làm việc). Nhập 0 nếu không muốn ghi. Việc đã xong thì sửa bằng nút
+  **Sửa giờ thực tế** (tick «Hiện cả việc đã xong»).
+- **Hệ số = tổng giờ thực tế / tổng giờ dự kiến** của 30 việc gần nhất, tính riêng cho gia công CNC và lắp ráp.
+  Phần mềm chỉ chỉnh sau khi có từ 3 việc trở lên và giới hạn trong khoảng 0,5–3. Hệ số được nhân vào giờ
+  máy khi **báo giá** và khi **lập lịch máy**. Xem hoặc chỉnh tay ở *Cài đặt → Giờ thực tế & hệ số*.
+
+### Cảnh báo trễ hạn giao
+Trang Tổng quan mô phỏng lại lịch máy (có nhân hệ số) và cảnh báo từng đơn:
+- ⛔ **ĐÃ TRỄ HẠN:** quá hạn giao mà chưa giao.
+- ⚠ **SẼ TRỄ:** ngày giao dự kiến muộn hơn hạn.
+- ⏳ **SÁT HẠN:** còn ít ngày dự phòng (mặc định ≤ 2 ngày làm việc), vật tư về sát hạn, việc đang chạy vượt
+  120% giờ dự kiến, hoặc đơn chưa chốt/chưa duyệt bản vẽ mà sắp tới hạn.
+
 ## 3. Quy trình một đơn hàng
 
 | Bước | Anh làm | Phần mềm làm |

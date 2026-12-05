@@ -2,8 +2,9 @@
 Eagle, EasyEDA.
 
 Hỗ trợ: %FS%, %MO%, %AD% (C, R, O, P và macro %AM% cơ bản), D01/D02/D03, G01/G02/G03
-(G74/G75), G36/G37 (vùng tô), %LP% (bỏ qua vùng clear khi lấy pad), G70/G71, G90/G91,
-thuộc tính %TF/%TA (kể cả dạng chú thích ``G04 #@! TF...``).
+(G74/G75), G36/G37 (vùng tô), %LPD/%LPC% (lớp âm: vùng clear khoét/xóa pad nằm dưới),
+%SR% (lặp bước — panel), G70/G71, G90/G91, thuộc tính %TF/%TA (kể cả dạng chú thích
+``G04 #@! TF...``).
 
 Mọi tọa độ trả về đã đổi sang mm, giữ nguyên gốc tọa độ của file.
 """
@@ -20,6 +21,7 @@ from typing import Optional
 from smtjig.models import Pad, Point
 
 MAX_WARNINGS = 30
+_CELL = 2.0                         # ô lưới (mm) cho chỉ mục vùng clear
 ARC_STEP_DEG = 5.0
 
 
@@ -67,6 +69,7 @@ class Flash:
     y: float
     aperture: Aperture
     dark: bool = True
+    seq: int = 0                    # thứ tự vẽ (để áp lớp clear vẽ sau)
 
     @property
     def w(self) -> float:
@@ -84,6 +87,7 @@ class Draw:
     width: float = 0.0
     dark: bool = True
     aperture: int = 0
+    seq: int = 0
 
 
 @dataclass
@@ -91,6 +95,68 @@ class Region:
     """Vùng tô G36/G37 (đa giác kín, không lặp điểm cuối)."""
     points: list[Point]
     dark: bool = True
+    seq: int = 0
+
+
+@dataclass
+class StepRepeat:
+    """Khối lặp bước %SR%: nx × ny bản, bước dx/dy (mm)."""
+    nx: int
+    ny: int
+    dx: float
+    dy: float
+
+    @property
+    def copies(self) -> int:
+        return self.nx * self.ny
+
+    def offsets(self) -> list[Point]:
+        return [(i * self.dx, j * self.dy) for j in range(self.ny) for i in range(self.nx)]
+
+
+def _box_of(obj) -> tuple[float, float, float, float]:
+    """Khung bao (minx, miny, maxx, maxy) của Flash/Draw/Region."""
+    if isinstance(obj, Flash):
+        cx, cy = obj.x + obj.aperture.cx, obj.y + obj.aperture.cy
+        return cx - obj.w / 2, cy - obj.h / 2, cx + obj.w / 2, cy + obj.h / 2
+    r = obj.width / 2 if isinstance(obj, Draw) else 0.0
+    xs = [p[0] for p in obj.points]
+    ys = [p[1] for p in obj.points]
+    return min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+
+
+def _pt_in_poly(x: float, y: float, poly: list[Point]) -> bool:
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / ((y2 - y1) or 1e-12) + x1:
+            inside = not inside
+    return inside
+
+
+def _seg_dist(px: float, py: float, a: Point, b: Point) -> float:
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-18 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def _clear_covers(c, x: float, y: float) -> bool:
+    """Điểm (x, y) có nằm trong vùng clear c không."""
+    if isinstance(c, Flash):
+        b = _box_of(c)
+        if c.aperture.pad_shape == "circle":
+            return math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2) <= c.w / 2 + 1e-9
+        return b[0] - 1e-9 <= x <= b[2] + 1e-9 and b[1] - 1e-9 <= y <= b[3] + 1e-9
+    if isinstance(c, Region):
+        return _pt_in_poly(x, y, c.points)
+    r = c.width / 2
+    return any(_seg_dist(x, y, c.points[i], c.points[i + 1]) <= r + 1e-9
+               for i in range(len(c.points) - 1))
 
 
 @dataclass
@@ -103,6 +169,69 @@ class GerberLayer:
     apertures: dict[int, Aperture] = field(default_factory=dict)
     attributes: dict[str, list[str]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    step_repeats: list[StepRepeat] = field(default_factory=list)
+    has_clear: bool = False         # có dùng %LPC%
+
+    def panel(self) -> Optional[StepRepeat]:
+        """Khối lặp bước lớn nhất (nếu file là panel), None nếu không."""
+        srs = [s for s in self.step_repeats if s.copies > 1]
+        return max(srs, key=lambda s: s.copies) if srs else None
+
+    def _clears(self) -> dict[tuple[int, int], list]:
+        """Chỉ mục lưới (ô 2 mm) các đối tượng clear (LPC) để tra nhanh."""
+        idx: dict[tuple[int, int], list] = {}
+        for o in (*self.flashes, *self.draws, *self.regions):
+            if o.dark:
+                continue
+            if isinstance(o, (Draw, Region)) and not o.points:
+                continue
+            b = _box_of(o)
+            for i in range(int(math.floor(b[0] / _CELL)), int(math.floor(b[2] / _CELL)) + 1):
+                for j in range(int(math.floor(b[1] / _CELL)), int(math.floor(b[3] / _CELL)) + 1):
+                    idx.setdefault((i, j), []).append(o)
+        return idx
+
+    def _visible(self, obj, index: dict) -> tuple[bool, tuple[float, float, float, float]]:
+        """Áp các vùng clear vẽ SAU đối tượng: trả (còn thấy, khung bao còn lại).
+
+        Bị che hết (tâm + 4 góc nằm trong vùng clear) -> ẩn. Bị cắt một phía (vùng clear
+        phủ trọn một cạnh) -> thu khung bao lại; các trường hợp khác giữ nguyên.
+        """
+        b = _box_of(obj)
+        cand: dict[int, object] = {}
+        for i in range(int(math.floor(b[0] / _CELL)), int(math.floor(b[2] / _CELL)) + 1):
+            for j in range(int(math.floor(b[1] / _CELL)), int(math.floor(b[3] / _CELL)) + 1):
+                for c in index.get((i, j), ()):
+                    if c.seq > obj.seq:
+                        cand[id(c)] = c
+        for c in sorted(cand.values(), key=lambda o: o.seq):
+            cb = _box_of(c)
+            if cb[0] >= b[2] or cb[2] <= b[0] or cb[1] >= b[3] or cb[3] <= b[1]:
+                continue
+            cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+            if isinstance(obj, Flash) and obj.aperture.pad_shape == "circle":
+                rr = obj.w / 2 * 0.7071
+                probe = [(cx - rr, cy - rr), (cx + rr, cy - rr), (cx + rr, cy + rr), (cx - rr, cy + rr)]
+            else:
+                probe = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+            if _clear_covers(c, cx, cy) and all(_clear_covers(c, x, y) for x, y in probe):
+                return False, b
+            if isinstance(c, Draw) or (isinstance(c, Flash) and c.aperture.pad_shape == "circle"):
+                continue
+            # vùng clear chữ nhật phủ trọn chiều Y (hoặc X) -> cắt khung bao theo X (hoặc Y)
+            if cb[1] <= b[1] + 1e-9 and cb[3] >= b[3] - 1e-9:
+                if cb[0] <= b[0] + 1e-9:
+                    b = (cb[2], b[1], b[2], b[3])
+                elif cb[2] >= b[2] - 1e-9:
+                    b = (b[0], b[1], cb[0], b[3])
+            elif cb[0] <= b[0] + 1e-9 and cb[2] >= b[2] - 1e-9:
+                if cb[1] <= b[1] + 1e-9:
+                    b = (b[0], cb[3], b[2], b[3])
+                elif cb[3] >= b[3] - 1e-9:
+                    b = (b[0], b[1], b[2], cb[1])
+            if b[2] - b[0] <= 1e-6 or b[3] - b[1] <= 1e-6:
+                return False, b
+        return True, b
 
     # ------------------------------------------------------------ truy vấn
     def file_function(self) -> list[str]:
@@ -149,10 +278,21 @@ class GerberLayer:
                 skip_functions: tuple[str, ...] = ()) -> list[Pad]:
         """Chuyển flash (và vùng tô nhỏ) thành Pad. Bỏ qua đối tượng clear (LPC)."""
         pads: list[Pad] = []
+        clears = self._clears() if self.has_clear else {}
         for f in self.flashes:
             if not f.dark or f.w <= 0 or f.h <= 0:
                 continue
             if skip_functions and f.aperture.function in skip_functions:
+                continue
+            if clears:
+                ok, b = self._visible(f, clears)
+                if not ok:
+                    continue
+                shape = f.aperture.pad_shape
+                if abs((b[2] - b[0]) - f.w) > 1e-6 or abs((b[3] - b[1]) - f.h) > 1e-6:
+                    shape = "rect" if shape == "rect" else "poly"
+                pads.append(Pad(x=(b[0] + b[2]) / 2, y=(b[1] + b[3]) / 2, w=b[2] - b[0],
+                                h=b[3] - b[1], side=side, shape=shape))
                 continue
             pads.append(Pad(x=f.x + f.aperture.cx, y=f.y + f.aperture.cy, w=f.w, h=f.h,
                             side=side, shape=f.aperture.pad_shape))
@@ -160,8 +300,13 @@ class GerberLayer:
             for rg in self.regions:
                 if not rg.dark or len(rg.points) < 3:
                     continue
-                xs = [p[0] for p in rg.points]
-                ys = [p[1] for p in rg.points]
+                if clears:
+                    ok, b = self._visible(rg, clears)
+                    if not ok:
+                        continue
+                else:
+                    b = _box_of(rg)
+                xs, ys = (b[0], b[2]), (b[1], b[3])
                 w, h = max(xs) - min(xs), max(ys) - min(ys)
                 if w <= 0 or h <= 0 or w > 30 or h > 30:   # vùng phủ đồng lớn: không phải pad
                     continue
@@ -309,6 +454,56 @@ class _Parser:
         self.pending_aperfunc = ""
         self.open_draw: Optional[Draw] = None
         self._warned: set[str] = set()
+        self.seq = 0
+        self.sr: Optional[tuple[StepRepeat, int, int, int]] = None   # khối SR đang mở
+
+    def next_seq(self) -> int:
+        self.seq += 1
+        return self.seq
+
+    # ------------------------------------------------ lặp bước %SR%
+    def open_sr(self, c: str) -> None:
+        self.close_sr()
+        self.close_draw()
+        mx = re.search(r"X(\d+)", c)
+        my = re.search(r"Y(\d+)", c)
+        mi = re.search(r"I([+-]?[\d.]+)", c)
+        mj = re.search(r"J([+-]?[\d.]+)", c)
+        nx = int(mx.group(1)) if mx else 1
+        ny = int(my.group(1)) if my else 1
+        if nx <= 1 and ny <= 1:
+            return
+        sr = StepRepeat(nx=max(1, nx), ny=max(1, ny),
+                        dx=float(mi.group(1)) * self.scale if mi else 0.0,
+                        dy=float(mj.group(1)) * self.scale if mj else 0.0)
+        self.sr = (sr, len(self.L.flashes), len(self.L.draws), len(self.L.regions))
+
+    def close_sr(self) -> None:
+        """Nhân bản các đối tượng trong khối SR theo lưới nx × ny."""
+        if self.sr is None:
+            return
+        self.close_draw()
+        if self.region:
+            self.finish_contour()
+        sr, f0, d0, r0 = self.sr
+        self.sr = None
+        L = self.L
+        fl, dr, rg = L.flashes[f0:], L.draws[d0:], L.regions[r0:]
+        if not (fl or dr or rg):
+            return
+        L.step_repeats.append(sr)
+        # giữ thứ tự vẽ: mỗi bản lặp vẽ sau bản trước (đúng chuẩn Gerber)
+        span = self.seq
+        for k, (ox, oy) in enumerate(sr.offsets()):
+            if k == 0:
+                continue
+            base = span * k
+            L.flashes.extend(Flash(f.x + ox, f.y + oy, f.aperture, f.dark, f.seq + base) for f in fl)
+            L.draws.extend(Draw([(x + ox, y + oy) for x, y in d.points], d.width, d.dark, d.aperture,
+                                d.seq + base) for d in dr)
+            L.regions.extend(Region([(x + ox, y + oy) for x, y in r.points], r.dark, r.seq + base)
+                             for r in rg)
+        self.seq = span * sr.copies
 
     # ------------------------------------------------ tiện ích
     def warn(self, msg: str) -> None:
@@ -373,6 +568,8 @@ class _Parser:
         elif c.startswith("LP"):
             self.close_draw()
             self.dark = c[2:3].upper() != "C"
+            if not self.dark:
+                self.L.has_clear = True
         elif c.startswith("TF"):
             parts = c[2:].lstrip(".").split(",")
             if parts:
@@ -385,8 +582,10 @@ class _Parser:
             if "AperFunction" in c or c.strip() == "TD":
                 self.pending_aperfunc = ""
         elif c.startswith("SR"):
-            if re.search(r"X(\d+)", c) and not re.match(r"SRX1Y1", c) and c != "SR":
-                self.warn("File dùng lặp bước %SR% — chưa hỗ trợ, chỉ lấy bản đầu tiên")
+            if c.strip() == "SR":
+                self.close_sr()
+            else:
+                self.open_sr(c)
         elif c.startswith(("IP", "LN", "OF", "AS", "IN", "MI", "SF", "IR", "TO", "LM", "LR", "LS")):
             pass
         else:
@@ -521,7 +720,7 @@ class _Parser:
             if self.cur_ap is None:
                 self.warn("Flash khi chưa chọn aperture")
             else:
-                self.L.flashes.append(Flash(nx, ny, self.cur_ap, self.dark))
+                self.L.flashes.append(Flash(nx, ny, self.cur_ap, self.dark, self.next_seq()))
             self.close_draw()
         self.last_d = dcode
         self.x, self.y = nx, ny
@@ -594,7 +793,8 @@ class _Parser:
                 abs(d.points[-1][0] - self.x) < 1e-9 and abs(d.points[-1][1] - self.y) < 1e-9:
             d.points.extend(pts)
         else:
-            d = Draw(points=[(self.x, self.y)] + pts, width=width, dark=self.dark, aperture=code)
+            d = Draw(points=[(self.x, self.y)] + pts, width=width, dark=self.dark, aperture=code,
+                     seq=self.next_seq())
             self.L.draws.append(d)
             self.open_draw = d
 
@@ -604,7 +804,7 @@ class _Parser:
             if math.hypot(c[0][0] - c[-1][0], c[0][1] - c[-1][1]) < 1e-6:
                 c = c[:-1]
             if len(c) >= 3:
-                self.L.regions.append(Region(points=c, dark=self.dark))
+                self.L.regions.append(Region(points=c, dark=self.dark, seq=self.next_seq()))
         self.contour = []
 
 
@@ -645,6 +845,7 @@ def parse_gerber_text(text: str, path: Optional[Path] = None) -> GerberLayer:
             i = j + 1
     if p.region:
         p.finish_contour()
+    p.close_sr()
     if not p.units_set:
         p.warn("File không khai báo đơn vị (%MO%), mặc định mm")
     return layer

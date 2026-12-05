@@ -63,6 +63,37 @@ def components_to_confirm(board: BoardData, min_conf: float = 0.5) -> list[Compo
             if c.dims_source == "unknown" or not c.has_dims() or (c.dims_confidence or 0) < min_conf]
 
 
+def apply_photo_heights(db: Database, order_id: int, heights: dict[str, float],
+                        learn: bool = True) -> list[str]:
+    """Ghi chiều cao đo trên ảnh vào bảng mạch của đơn (và học vào thư viện linh kiện).
+    Trả danh sách ref đã cập nhật."""
+    board = load_board(db, order_id)
+    if board is None:
+        raise ValueError("Đơn hàng chưa có dữ liệu bảng mạch")
+    lib = None
+    if learn:
+        from .library.components import ComponentLibrary
+        lib = ComponentLibrary(db)
+    done = []
+    for c in board.components:
+        h = heights.get(c.ref)
+        if h is None or not (0 < h < 200):
+            continue
+        c.height = round(float(h), 2)
+        c.dims_source = "photo"
+        c.dims_confidence = 0.9
+        done.append(c.ref)
+        if lib is not None and c.has_dims() and not c.ref.startswith("?"):
+            try:
+                lib.learn_component(c)
+            except Exception:  # noqa: BLE001
+                pass
+    if done:
+        save_board(db, order_id, board)
+        O._log(db, order_id, "Đo chiều cao trên ảnh: " + ", ".join(f"{r}" for r in done[:20]))
+    return done
+
+
 def save_board(db: Database, order_id: int, board: BoardData) -> None:
     import json
     db.update("orders", order_id, board_json=json.dumps(board.to_dict(), ensure_ascii=False))

@@ -16,4 +16,4 @@
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Hạn chế đã biết
-Gerber chưa hỗ trợ %SR% (panel) và %LPC%; ảnh bảng mạch chỉ lưu tham khảo; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.
+%LPC% xử lý theo khung bao (xóa/cắt pad); ODB++ bỏ qua đối tượng cực âm; đo chiều cao trên ảnh cần ảnh chụp nghiêng và người dùng tự chấm đỉnh (`gerber/photo_align.py`, `ui/photo_align.py`); ODB++/IPC-2581 ở `gerber/cad.py`; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.

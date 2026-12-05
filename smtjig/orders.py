@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from .auth import require as _require
 from .db import Database, now_str
 from .models import JIG_TYPES, ORDER_STATUSES, FILE_KINDS, JigDesign
 from .documents.fmt import parse_date
@@ -62,6 +63,7 @@ def _log(db: Database, order_id: int, event: str) -> None:
 def create_order(db: Database, customer_name: str, jig_type: str, quantity: int,
                  board_name: str = "", requested_date: Any = None, unit_price: float = 0,
                  notes: str = "", promised_date: Any = None, **customer_info: Any) -> int:
+    _require(db, "order.create")
     if jig_type not in JIG_TYPES:
         raise ValueError(f"Loại jig không hợp lệ: {jig_type}")
     if int(quantity) < 1:
@@ -301,6 +303,7 @@ def deliveries(db: Database, order_id: Optional[int] = None) -> list[dict]:
 
 def record_payment(db: Database, order_id: Optional[int], amount: float, paid_at: Any = None,
                    note: str = "") -> int:
+    _require(db, "order.deliver")
     if float(amount) == 0:
         raise ValueError("Số tiền thanh toán phải khác 0")
     pid = db.insert("payments", order_id=order_id, paid_at=_dt_str(paid_at), amount=float(amount),

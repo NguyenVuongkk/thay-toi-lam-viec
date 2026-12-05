@@ -30,6 +30,10 @@ def selftest(out: str) -> int:
             w.nav.setCurrentRow(i)
             app.processEvents()
         w.close()
+        from smtjig.demo import sample_zip
+        sample_zip()                       # bộ Gerber mẫu được đóng gói kèm
+        from smtjig.ui.main_window import quick_guide_text
+        assert "loại jig" in quick_guide_text().lower()
         from smtjig.documents.pdf import register_fonts
         Path(out).write_text(f"OK font={register_fonts()[0]}", encoding="utf-8")
         return 0

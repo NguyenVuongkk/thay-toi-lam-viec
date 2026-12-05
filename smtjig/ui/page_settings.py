@@ -433,7 +433,23 @@ class SettingsPage(QWidget):
         self.tabs.addTab(self.data_tab, "Dữ liệu && sao lưu")
         self.tabs.addTab(self._build_post(), "Post Fanuc && an toàn CAM")
         self.tabs.addTab(self._build_factors(), "Giờ thực tế && hệ số")
+        from .page_users import UsersTab
+        self.users_tab = UsersTab(db, self)
+        self.tabs.addTab(self.users_tab, "Người dùng && dữ liệu dùng chung")
+        self._apply_permissions()
         self.refresh()
+
+    def _apply_permissions(self) -> None:
+        """Thiết kế / CNC: chỉ thấy các tab kỹ thuật (máy, dao, vật liệu, bản vẽ, post)."""
+        from ..auth import can
+        hide = []
+        if not can(self.db, "settings.company"):
+            hide += ["Công ty", "Lịch làm việc && chi phí", "Giờ thực tế && hệ số"]
+        if not can(self.db, "admin"):
+            hide += ["Dữ liệu && sao lưu"]
+        for i in reversed(range(self.tabs.count())):
+            if self.tabs.tabText(i) in hide:
+                self.tabs.removeTab(i)
 
     # ------------------------------------------------------------------ tab Công ty
     def _build_company(self) -> QWidget:
@@ -1141,3 +1157,4 @@ class SettingsPage(QWidget):
         self.data_tab.refresh()
         self._load_post()
         self._load_factors()
+        self.users_tab.refresh()

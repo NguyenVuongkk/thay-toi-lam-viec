@@ -20,6 +20,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from .auth import require as _require
 from .db import Database, now_str
 from .models import BoardData, Component, JigDesign
 from . import orders as O
@@ -29,6 +30,7 @@ from . import orders as O
 def import_board_files(db: Database, order_id: int, paths: list[Any], thickness: float = 1.6
                        ) -> tuple[BoardData, list[Component]]:
     """Lưu file vào thư mục đơn, phân tích bảng mạch, trả (board, linh kiện cần xác nhận kích thước)."""
+    _require(db, "order.design")
     from .gerber.board import NC_ROLES, analyze_board, collect_files, identify_layer
 
     o = O.get_order(db, order_id)
@@ -139,6 +141,7 @@ def set_component_dims(db: Database, order_id: int, package: str, length: float,
 def make_preliminary_design(db: Database, order_id: int, params: Optional[dict] = None,
                             advance_status: bool = False) -> tuple[int, JigDesign, Path, Path]:
     """Sinh thiết kế + bản vẽ sơ bộ. Trả (design_id, design, pdf, png)."""
+    _require(db, "order.design")
     from .design.generator import generate_design
     from .design.drawing import render_preview
 
@@ -316,6 +319,7 @@ def margin_from_price(total_cost: float, unit_price: float, sets: int) -> float:
 
 def make_quotation_pdf(db: Database, order_id: int, estimate: dict, unit_price: Optional[float] = None,
                        valid_days: int = 15) -> Path:
+    _require(db, "order.quote")
     from .documents.pdf import quotation_pdf
     from .models import JIG_TYPES
     o = O.get_order(db, order_id)
@@ -338,6 +342,7 @@ def make_quotation_pdf(db: Database, order_id: int, estimate: dict, unit_price: 
 def confirm_order(db: Database, order_id: int, unit_price: Optional[float] = None,
                   promised_date: Any = None) -> None:
     """Khách đã đặt hàng -> chờ duyệt bản vẽ sơ bộ."""
+    _require(db, "order.quote")
     vals: dict[str, Any] = {"confirmed_at": now_str()}
     if unit_price is not None:
         vals["unit_price"] = float(unit_price)
@@ -358,6 +363,7 @@ def drawing_info(db: Database, o: dict, design: JigDesign) -> dict:
 def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
     """Duyệt bản vẽ -> bóc tách chi tiết, xuất DXF + chương trình CNC, lập kế hoạch vật tư,
     tạo đơn mua hàng, tạo công việc và lập lịch máy."""
+    _require(db, "order.design")
     from .cam.fanuc import generate_programs, render_backplot, write_programs
     from .design.drawing import export_part_dxf
     from .planning.scheduler import create_jobs_for_order, order_progress, reschedule
@@ -446,6 +452,7 @@ def export_step(db: Database, order_id: int, design: Optional[JigDesign] = None)
 
 def deliver(db: Database, order_id: int, qty: Optional[int] = None, receiver: str = "", note: str = "") -> tuple[int, Path]:
     """Giao hàng + in phiếu giao hàng PDF. Trả (delivery_id, pdf_path)."""
+    _require(db, "order.deliver")
     o = O.get_order(db, order_id)
     done = db.q1("SELECT COALESCE(SUM(qty),0) s FROM deliveries WHERE order_id=?", (order_id,))["s"]
     q = int(qty) if qty else max(1, int(o["quantity"]) - int(done))

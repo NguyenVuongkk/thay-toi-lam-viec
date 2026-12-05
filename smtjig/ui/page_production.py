@@ -293,11 +293,18 @@ class ProductionPage(QWidget):
         self.btn_finish = make_button("✔ Hoàn thành", self.finish_selected, "Báo xong việc đang chọn", BLUE)
         bar1.addWidget(self.btn_start)
         bar1.addWidget(self.btn_finish)
-        bar1.addWidget(make_button("Sửa giờ thực tế", self.edit_actual_selected,
-                                   "Nhập lại giờ thực tế của việc đã xong (dùng để chỉnh hệ số báo giá)"))
-        bar1.addWidget(make_button("Ưu tiên đơn này", self.prioritize_selected,
-                                   "Đưa đơn của việc đang chọn lên ưu tiên cao nhất rồi lập lịch lại"))
-        bar1.addWidget(make_button("Lập lịch lại", self.reschedule, "Xếp lại thứ tự mọi việc chưa làm trên các máy"))
+        run_btns = [self.btn_start, self.btn_finish,
+                    make_button("Sửa giờ thực tế", self.edit_actual_selected,
+                                "Nhập lại giờ thực tế của việc đã xong (dùng để chỉnh hệ số báo giá)"),
+                    make_button("Ưu tiên đơn này", self.prioritize_selected,
+                                "Đưa đơn của việc đang chọn lên ưu tiên cao nhất rồi lập lịch lại"),
+                    make_button("Lập lịch lại", self.reschedule, "Xếp lại thứ tự mọi việc chưa làm trên các máy")]
+        for b in run_btns[2:]:
+            bar1.addWidget(b)
+        from ..auth import can
+        if not can(self.db, "prod.run"):        # không có quyền vận hành máy: chỉ xem
+            for b in run_btns:
+                b.setVisible(False)
         bar1.addStretch(1)
         bar1.addWidget(make_button("In bảng gia công PDF", self.print_pdf, "Bảng thứ tự gia công cho công nhân"))
         bar1.addWidget(make_button("Xuất Excel", self.export_excel))

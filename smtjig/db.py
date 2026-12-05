@@ -431,6 +431,7 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         if self.conn.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
             # CSDL cũ: bổ sung các khóa cài đặt mới (không ghi đè giá trị người dùng đã nhập)
             self.conn.executemany("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
@@ -507,8 +508,6 @@ class Database:
         sql += " ORDER BY id DESC LIMIT ?"
         p.append(limit)
         return [dict(r) for r in self.q(sql, p)]
-        self._migrate()
-        self._seed()
 
     @property
     def data_dir(self) -> Path:

@@ -1,0 +1,180 @@
+{
+ "chi_tiet": [
+  {
+   "ma": "NUT_M10",
+   "loai": "dai oc luc giac",
+   "tieu_chuan": "ISO 4032",
+   "co_ren": "M10",
+   "kich_thuoc": {
+    "m": 6.8,
+    "e": 18.4,
+    "s": 16.0,
+    "d1": 8.5
+   },
+   "trang_thai": "can_xac_nhan",
+   "lech": [
+    "m=6.8 (chuan 8.4)"
+   ],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "NUT_M4",
+   "loai": "dai oc luc giac",
+   "tieu_chuan": "ISO 4032",
+   "co_ren": "M4",
+   "kich_thuoc": {
+    "m": 2.99,
+    "e": 7.85,
+    "s": 6.8,
+    "d1": 3.3
+   },
+   "trang_thai": "can_xac_nhan",
+   "lech": [
+    "s=6.8 (chuan 7)",
+    "m=2.99 (chuan 3.2)"
+   ],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "NUT_M5",
+   "loai": "dai oc luc giac",
+   "tieu_chuan": "ISO 4032",
+   "co_ren": "M5",
+   "kich_thuoc": {
+    "m": 5.1,
+    "e": 9.24,
+    "s": 8.0,
+    "d1": 4.13
+   },
+   "trang_thai": "can_xac_nhan",
+   "lech": [
+    "m=5.1 (chuan 4.7)"
+   ],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "NUT_M6",
+   "loai": "dai oc luc giac",
+   "tieu_chuan": "ISO 4032",
+   "co_ren": "M6",
+   "kich_thuoc": {
+    "m": 5.7,
+    "e": 11.55,
+    "s": 10.0,
+    "d1": 4.92
+   },
+   "trang_thai": "can_xac_nhan",
+   "lech": [
+    "m=5.7 (chuan 5.2)"
+   ],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "NUT_M8",
+   "loai": "dai oc luc giac",
+   "tieu_chuan": "ISO 4032",
+   "co_ren": "M8",
+   "kich_thuoc": {
+    "m": 7.5,
+    "e": 15.01,
+    "s": 13.0,
+    "d1": 6.65
+   },
+   "trang_thai": "can_xac_nhan",
+   "lech": [
+    "m=7.5 (chuan 6.8)"
+   ],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "SHCS_M10x30",
+   "loai": "oc luc giac chim dau tru",
+   "tieu_chuan": "ISO 4762 / DIN 912",
+   "co_ren": "M10",
+   "kich_thuoc": {
+    "dk": 16.0,
+    "s": 8.0,
+    "d": 10.0,
+    "k": 10.0,
+    "L": 30.0,
+    "t": 5.0,
+    "ren": 26.25
+   },
+   "trang_thai": "khop_tieu_chuan",
+   "lech": [],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "SHCS_M4x25",
+   "loai": "oc luc giac chim dau tru",
+   "tieu_chuan": "ISO 4762 / DIN 912",
+   "co_ren": "M4",
+   "kich_thuoc": {
+    "dk": 7.0,
+    "s": 3.0,
+    "d": 4.0,
+    "k": 4.0,
+    "L": 25.0,
+    "t": 2.0,
+    "ren": 23.25
+   },
+   "trang_thai": "khop_tieu_chuan",
+   "lech": [],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "SHCS_M5x30",
+   "loai": "oc luc giac chim dau tru",
+   "tieu_chuan": "ISO 4762 / DIN 912",
+   "co_ren": "M5",
+   "kich_thuoc": {
+    "dk": 8.5,
+    "s": 4.0,
+    "d": 5.0,
+    "k": 5.0,
+    "L": 30.0,
+    "t": 2.5,
+    "ren": 22.0
+   },
+   "trang_thai": "khop_tieu_chuan",
+   "lech": [],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "SHCS_M6x30",
+   "loai": "oc luc giac chim dau tru",
+   "tieu_chuan": "ISO 4762 / DIN 912",
+   "co_ren": "M6",
+   "kich_thuoc": {
+    "dk": 10.0,
+    "s": 5.0,
+    "d": 6.0,
+    "k": 6.0,
+    "L": 30.0,
+    "t": 3.0,
+    "ren": 27.5
+   },
+   "trang_thai": "khop_tieu_chuan",
+   "lech": [],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  },
+  {
+   "ma": "SHCS_M8x30",
+   "loai": "oc luc giac chim dau tru",
+   "tieu_chuan": "ISO 4762 / DIN 912",
+   "co_ren": "M8",
+   "kich_thuoc": {
+    "dk": 13.0,
+    "s": 6.0,
+    "d": 8.0,
+    "k": 8.0,
+    "L": 30.0,
+    "t": 4.0,
+    "ren": 26.88
+   },
+   "trang_thai": "khop_tieu_chuan",
+   "lech": [],
+   "nguon": "cad_library/oc-M4-M10.dxf"
+  }
+ ]
+}

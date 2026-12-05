@@ -19,6 +19,7 @@ from .style import apply_style
 APP_NAME = "SMT Jig Manager"
 
 # (khóa, biểu tượng, tên, module, lớp)
+# trang -> quyền xem (auth.PERMISSIONS)
 PAGES = [
     ("dashboard", "🏠", "Bảng điều khiển", "page_dashboard", "DashboardPage"),
     ("orders", "📋", "Đơn hàng", "page_orders", "OrdersPage"),
@@ -115,14 +116,17 @@ class MainWindow(QMainWindow):
         h.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
+        from .. import auth
         self.pages: dict[str, QWidget] = {}
         for key, icon, name, mod, cls in PAGES:
-            page = self._make_page(name, mod, cls)
+            allowed = auth.can(db, f"page.{key}")
+            page = self._make_page(name, mod, cls) if allowed else PlaceholderPage(name, "Tài khoản không có quyền.")
             self.pages[key] = page
             self.stack.addWidget(page)
             it = QListWidgetItem(f"{icon}   {name}")
             it.setData(Qt.UserRole, key)
             self.nav.addItem(it)
+            it.setHidden(not allowed)
         self.nav.currentRowChanged.connect(self._on_nav)
 
         dash = self.pages["dashboard"]
@@ -137,12 +141,61 @@ class MainWindow(QMainWindow):
             orders.new_order_requested.connect(self.new_order)
 
         self._build_menu()
+        self._replaced = False
+        self.user_lb = QLabel()
+        self.statusBar().addPermanentWidget(self.user_lb)
+        self._update_user_label()
         self.statusBar().showMessage(f"Dữ liệu: {db.path}")
-        self.nav.setCurrentRow(0)
+        self.nav.setCurrentRow(next((i for i in range(self.nav.count()) if not self.nav.item(i).isHidden()), 0))
+        # máy đang dùng (dùng chung qua mạng): báo "còn sống" mỗi phút
+        self.hb_timer = QTimer(self)
+        self.hb_timer.timeout.connect(self._heartbeat)
+        self.hb_timer.start(60 * 1000)
         # tự sao lưu hằng ngày: kiểm tra mỗi giờ (phần mềm để mở qua đêm vẫn sao lưu ngày mới)
         self.backup_timer = QTimer(self)
         self.backup_timer.timeout.connect(self.auto_backup)
         self.backup_timer.start(60 * 60 * 1000)
+
+    def _update_user_label(self) -> None:
+        from .. import auth, localconfig
+        u = self.db.current_user
+        who = f"👤 {u.get('full_name') or u['username']} ({auth.ROLES.get(u['role'], u['role'])})" if u \
+            else "👤 Chế độ 1 người"
+        net = "  ·  🌐 Dữ liệu dùng chung" if localconfig.is_network_path(self.db.data_dir) else ""
+        self.user_lb.setText(who + net)
+
+    def _heartbeat(self) -> None:
+        from .. import auth
+        try:
+            auth.heartbeat(self.db)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def switch_user(self) -> None:
+        """Đăng xuất rồi đăng nhập tài khoản khác (dựng lại cửa sổ theo quyền mới)."""
+        from .. import auth
+        from .page_users import ask_login
+        if not auth.has_users(self.db):
+            QMessageBox.information(self, "Đổi người dùng", "Chưa có tài khoản nào. Tạo ở Cài đặt → "
+                                    "Người dùng && dữ liệu dùng chung.")
+            return
+        if any(hasattr(d, "is_busy") and d.is_busy() for d in self.order_windows.values()):
+            QMessageBox.warning(self, "Đang xử lý", "Một đơn hàng đang xử lý nền, vui lòng chờ xong.")
+            return
+        for d in list(self.order_windows.values()):
+            d.close()
+        auth.logout(self.db)
+        self.hide()
+        if not ask_login(self.db, None):
+            self.close()
+            QApplication.instance().quit()
+            return
+        auth.start_session(self.db)
+        w = MainWindow(self.db)
+        _WINDOWS.append(w)
+        w.show()
+        self._replaced = True
+        self.close()
 
     def auto_backup(self) -> None:
         from ..datasafety import run_auto_backup
@@ -245,6 +298,30 @@ class MainWindow(QMainWindow):
         a = QAction("Nhật ký thao tác && sao lưu...", self)
         a.triggered.connect(self._data_tab)
         mf.addAction(a)
+        from .. import auth
+        from . import page_users as PU
+        if not auth.can(self.db, "admin"):
+            for act in mf.actions()[-2:]:
+                act.setVisible(False)
+        mf.addSeparator()
+        a = QAction("Xuất Excel (khách hàng, đơn hàng, vật tư)...", self)
+        a.triggered.connect(lambda: PU.export_excel_dialog(self.db, self))
+        mf.addAction(a)
+        a = QAction("Nhập từ Excel...", self)
+        a.triggered.connect(lambda: (PU.import_excel_dialog(self.db, self), self.refresh_page()))
+        a.setVisible(auth.can(self.db, "excel.import"))
+        mf.addAction(a)
+        a = QAction("Tạo file Excel mẫu để nhập...", self)
+        a.triggered.connect(lambda: PU.excel_template_dialog(self))
+        mf.addAction(a)
+        mf.addSeparator()
+        a = QAction("Đổi người dùng / Đăng xuất...", self)
+        a.setShortcut("Ctrl+L")
+        a.triggered.connect(self.switch_user)
+        mf.addAction(a)
+        a = QAction("Đổi mật khẩu của tôi...", self)
+        a.triggered.connect(lambda: PU.change_my_password(self.db, self))
+        mf.addAction(a)
         mf.addSeparator()
         a = QAction("Thoát", self)
         a.triggered.connect(self.close)
@@ -254,6 +331,19 @@ class MainWindow(QMainWindow):
         a.setShortcut("F1")
         a.triggered.connect(self.show_guide)
         mh.addAction(a)
+        a = QAction("Hướng dẫn theo loại jig && vai trò", self)
+        a.triggered.connect(lambda: self.guide_dialog(1).exec())
+        mh.addAction(a)
+        mh.addSeparator()
+        a = QAction("Nạp dữ liệu mẫu (mỗi loại jig 1 đơn)...", self)
+        a.triggered.connect(lambda: (PU.load_demo_dialog(self.db, self), self.refresh_page()))
+        a.setVisible(auth.can(self.db, "order.create") and auth.can(self.db, "order.design"))
+        mh.addAction(a)
+        a = QAction("Xóa dữ liệu mẫu", self)
+        a.triggered.connect(lambda: (PU.remove_demo_dialog(self.db, self), self.refresh_page()))
+        a.setVisible(auth.can(self.db, "admin"))
+        mh.addAction(a)
+        mh.addSeparator()
         a = QAction("Mở thư mục dữ liệu", self)
         a.triggered.connect(self.open_data_dir)
         mh.addAction(a)
@@ -270,14 +360,21 @@ class MainWindow(QMainWindow):
         page.tabs.setCurrentWidget(page.data_tab)
         return page.data_tab
 
-    def guide_dialog(self) -> QDialog:
+    def guide_dialog(self, tab: int = 0) -> QDialog:
+        from PySide6.QtWidgets import QTabWidget
         dlg = QDialog(self)
-        dlg.setWindowTitle("Hướng dẫn sử dụng — 10 bước")
-        dlg.resize(760, 640)
+        dlg.setWindowTitle("Hướng dẫn sử dụng")
+        dlg.resize(860, 700)
         v = QVBoxLayout(dlg)
+        tabs = QTabWidget()
         tb = QTextBrowser()
         tb.setHtml(GUIDE_HTML)
-        v.addWidget(tb)
+        tabs.addTab(tb, "Quy trình 10 bước")
+        tb2 = QTextBrowser()
+        tb2.setMarkdown(quick_guide_text())
+        tabs.addTab(tb2, "Theo loại jig, vai trò, mạng, Excel")
+        tabs.setCurrentIndex(tab)
+        v.addWidget(tabs)
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Close).setText("Đóng")
         bb.rejected.connect(dlg.reject)
@@ -312,7 +409,26 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Đang xử lý", "Một đơn hàng đang xử lý nền, vui lòng chờ xong rồi thoát.")
                 e.ignore()
                 return
+        if not self._replaced:
+            from .. import auth
+            try:
+                auth.end_session(self.db)
+            except Exception:  # noqa: BLE001
+                pass
         super().closeEvent(e)
+
+
+_WINDOWS: list = []     # giữ tham chiếu cửa sổ mới khi đổi người dùng
+
+
+def quick_guide_text() -> str:
+    """Hướng dẫn nhanh (markdown) đóng gói kèm phần mềm."""
+    from pathlib import Path
+    p = Path(__file__).resolve().parents[1] / "resources" / "huong_dan_nhanh.md"
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return "Không tìm thấy file hướng dẫn huong_dan_nhanh.md"
 
 
 def main() -> int:
@@ -328,6 +444,14 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         error_box(None, "Không mở được cơ sở dữ liệu", e)
         return 1
+    from .. import auth
+    from .page_users import ask_login
+    if not ask_login(db):
+        return 0
+    try:
+        auth.start_session(db)
+    except Exception:  # noqa: BLE001
+        pass
     w = MainWindow(db)
     w.show()
     rep = getattr(db, "startup_report", None)
@@ -357,6 +481,12 @@ def open_db_checked() -> Database:
     rep = check_and_repair(path, bdir)
     db = get_db(path)
     db.startup_report = rep
+    try:   # chuyển thư mục dữ liệu (máy khác / thư mục mạng) → sửa đường dẫn file đã lưu
+        n = db.auto_relink()
+        if n:
+            db.log_action("system", "relink", None, str(db.data_dir), f"Sửa {n} đường dẫn file theo thư mục mới")
+    except Exception:  # noqa: BLE001
+        pass
     if rep.repaired or not rep.ok:
         db.log_action("system", "check", None, "", rep.text())
     return db

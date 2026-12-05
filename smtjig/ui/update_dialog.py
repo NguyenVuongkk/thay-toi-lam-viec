@@ -100,7 +100,7 @@ def offer_update(parent: QWidget, db: Database, info: updater.UpdateInfo, from_m
         install_update(parent, db, info)
         return "install"
     if b_skip is not None and clicked is b_skip:
-        db.set_setting("update_skip_version", info.version)
+        updater.skip_version(info.version)
         return "skip"
     return "later"
 

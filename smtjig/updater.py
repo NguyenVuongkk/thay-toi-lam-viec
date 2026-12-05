@@ -109,20 +109,30 @@ def check_for_update(source: str = DEFAULT_SOURCE, current: str = __version__,
 
 
 # ------------------------------------------------------------------ gắn với cài đặt
+# `update_auto`, `update_source`: cài đặt chung (CSDL). Ngày kiểm tra + bản "bỏ qua": RIÊNG từng máy
+# (localconfig) — nhiều máy dùng chung CSDL qua mạng thì máy nào cũng phải tự kiểm tra/cài.
 def due_for_auto_check(db, today: Optional[date] = None) -> bool:
-    """Tự kiểm tra tối đa 1 lần/ngày, chỉ khi bật `update_auto`."""
+    """Tự kiểm tra tối đa 1 lần/ngày trên mỗi máy, chỉ khi bật `update_auto`."""
+    from . import localconfig
     if db.get_setting("update_auto", "1") != "1":
         return False
     today = today or date.today()
-    return db.get_setting("update_last_check", "") != today.isoformat()
+    return localconfig.get("update_last_check", "") != today.isoformat()
 
 
-def mark_checked(db, today: Optional[date] = None) -> None:
-    db.set_setting("update_last_check", (today or date.today()).isoformat())
+def mark_checked(db=None, today: Optional[date] = None) -> None:
+    from . import localconfig
+    localconfig.set_("update_last_check", (today or date.today()).isoformat())
+
+
+def skip_version(version: str) -> None:
+    from . import localconfig
+    localconfig.set_("update_skip_version", version)
 
 
 def should_notify(db, info: Optional[UpdateInfo]) -> bool:
-    return bool(info) and db.get_setting("update_skip_version", "") != info.version
+    from . import localconfig
+    return bool(info) and localconfig.get("update_skip_version", "") != info.version
 
 
 def download(info: UpdateInfo, dest_dir: Optional[Path] = None,

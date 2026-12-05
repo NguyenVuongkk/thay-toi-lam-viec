@@ -64,6 +64,13 @@ Trang Tổng quan mô phỏng lại lịch máy (có nhân hệ số) và cảnh
 - ⏳ **SÁT HẠN:** còn ít ngày dự phòng (mặc định ≤ 2 ngày làm việc), vật tư về sát hạn, việc đang chạy vượt
   120% giờ dự kiến, hoặc đơn chưa chốt/chưa duyệt bản vẽ mà sắp tới hạn.
 
+## Nhiều người dùng, dữ liệu dùng chung, Excel, dữ liệu mẫu
+Xem **Trợ giúp → Hướng dẫn theo loại jig & vai trò** trong phần mềm (file `smtjig/resources/huong_dan_nhanh.md`):
+- Tập dùng: **Trợ giúp → Nạp dữ liệu mẫu** tạo mỗi loại jig 1 đơn có sẵn Gerber + thiết kế sơ bộ.
+- Phân quyền Quản trị / Kinh doanh / Thiết kế / CNC: **Cài đặt → Người dùng & dữ liệu dùng chung**.
+- Đặt dữ liệu ở thư mục mạng `\\MAYCHU\SMTJig` cho nhiều máy cùng dùng.
+- **Tệp → Xuất / Nhập Excel** cho khách hàng, đơn hàng, vật tư.
+
 ## 3. Quy trình một đơn hàng
 
 | Bước | Anh làm | Phần mềm làm |
@@ -97,7 +104,7 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
 - Không có file Pick&Place: phần mềm đoán linh kiện từ cụm pad kem, độ tin cậy thấp, cần xác nhận nhiều.
 - Ảnh bảng mạch: nút **Căn ảnh với Gerber / đo chiều cao...** ở tab Bảng mạch. Chấm ≥ 4 điểm (4 góc bảng, lỗ định vị) để chồng ảnh lên Gerber; ảnh **chụp nghiêng 30–60°** thì phần mềm vẽ khối linh kiện theo chiều cao và cho chấm đỉnh linh kiện để đo chiều cao (sai số khoảng 0,1–0,3 mm mỗi pixel chấm lệch). Ảnh chụp thẳng góc chỉ đối chiếu 2D. Phần mềm **chưa tự nhận diện linh kiện từ ảnh** — người dùng tự chấm.
 - Chưa mô phỏng va chạm đồ kẹp. Kẹp phôi ngoài vùng chạy dao, Z an toàn 10 mm.
-- Mỗi lần chỉ một máy tính dùng (SQLite). Có thể nâng cấp lên máy chủ LAN sau.
+- Dùng chung nhiều máy: đặt dữ liệu ở thư mục chia sẻ trong mạng LAN (phù hợp khoảng 2–10 máy). Chưa có máy chủ CSDL riêng.
 
 ## 6. Cho người phát triển
 - Mã nguồn: `smtjig/`
@@ -117,5 +124,5 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
 - **Sao lưu ngay** (Ctrl+B) / **Sao lưu ra file...**: tạo file .zip gồm cơ sở dữ liệu và toàn bộ file đính kèm (Gerber, PDF, DXF, chương trình CNC).
 - **Tự sao lưu mỗi ngày**: bật sẵn. Phần mềm sao lưu khi mở và kiểm tra lại mỗi giờ; giữ 30 bản tự động gần nhất (bản thủ công không bị xóa). Nên chọn thư mục sao lưu ở ổ khác, USB hoặc thư mục đồng bộ Google Drive/OneDrive.
 - **Khôi phục**: chọn file .zip (hoặc bấm đúp vào bản trong danh sách). Phần mềm tự sao lưu dữ liệu hiện tại trước khi ghi đè.
-- **Nhật ký thao tác**: ghi tự động mọi lần tạo/sửa/xóa đơn hàng, báo giá (đơn giá, giá vốn, ngày hứa giao...), khách hàng, PO, thanh toán, giao hàng, chi phí — kèm người sửa và thời điểm. Nhập tên **Người đang dùng máy** để nhật ký ghi đúng người. Trong cửa sổ đơn hàng có nút **Nhật ký sửa đổi**.
+- **Nhật ký thao tác**: ghi tự động mọi lần tạo/sửa/xóa đơn hàng, báo giá (đơn giá, giá vốn, ngày hứa giao...), khách hàng, PO, thanh toán, giao hàng, chi phí — kèm người sửa và thời điểm. Nhập tên **Người đang dùng máy** để nhật ký ghi đúng người (khi đã bật đăng nhập, nhật ký ghi tên tài khoản). Trong cửa sổ đơn hàng có nút **Nhật ký sửa đổi**.
 - **Kiểm tra khi khởi động**: phần mềm tự kiểm tra cơ sở dữ liệu; nếu hỏng sẽ giữ bản lỗi (corrupt_*.db), tự sửa hoặc lấy bản sao lưu gần nhất và báo cho bạn biết.

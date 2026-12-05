@@ -63,6 +63,11 @@ def test_github_source(monkeypatch):
     assert U.fetch_latest("github:x/y").version == "0" and U.check_for_update("github:x/y") is None
 
 
+@pytest.fixture(autouse=True)
+def _local_cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMTJIG_LOCALCONFIG", str(tmp_path / "may_nay.json"))
+
+
 def test_settings_daily_and_skip(db):
     today = date(2026, 12, 5)
     assert db.get_setting("update_source").startswith("github:")
@@ -71,7 +76,7 @@ def test_settings_daily_and_skip(db):
     assert not U.due_for_auto_check(db, today) and U.due_for_auto_check(db, date(2026, 12, 6))
     info = U.UpdateInfo("9.9.9")
     assert U.should_notify(db, info) and not U.should_notify(db, None)
-    db.set_setting("update_skip_version", "9.9.9")
+    U.skip_version("9.9.9")
     assert not U.should_notify(db, info) and U.should_notify(db, U.UpdateInfo("9.9.10"))
     db.set_setting("update_auto", "0")
     assert not U.due_for_auto_check(db, date(2027, 1, 1))

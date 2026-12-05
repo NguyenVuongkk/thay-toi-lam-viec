@@ -506,10 +506,12 @@ class TaskRunner:
     def run_task(self, label: str, fn: Callable[[Database], Any], on_done: Callable[[Any], None],
                  on_fail: Optional[Callable[[BaseException], None]] = None) -> None:
         path = self.db.path
+        user = self.db.current_user           # luồng nền giữ người đăng nhập (phân quyền + nhật ký)
         self._task_label = label
 
         def job():
             d = Database(path)
+            d.current_user = user
             try:
                 return fn(d)
             finally:

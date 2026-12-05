@@ -17,6 +17,10 @@ def default_data_dir() -> Path:
     env = os.environ.get("SMTJIG_DATA")
     if env:
         return Path(env)
+    from . import localconfig      # thư mục dữ liệu chọn riêng cho máy này (vd thư mục mạng)
+    cfg = localconfig.get("data_dir", "")
+    if cfg:
+        return Path(cfg)
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home()))
         return base / "SMTJigManager"
@@ -314,6 +318,26 @@ CREATE TABLE IF NOT EXISTS cam_trials (
     actions TEXT DEFAULT '',
     post_version TEXT DEFAULT ''
 );
+-- Người dùng & phân quyền (trống = chế độ 1 người, không đăng nhập)
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    full_name TEXT DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'sales',     -- admin / sales / design / cnc
+    pass_hash TEXT NOT NULL DEFAULT '',
+    salt TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT,
+    last_login TEXT
+);
+-- Máy đang mở phần mềm (dùng chung dữ liệu qua mạng)
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY,
+    user TEXT DEFAULT '',
+    host TEXT DEFAULT '',
+    started_at TEXT,
+    last_seen TEXT
+);
 """
 
 # Bảng được ghi nhật ký tự động: bảng -> (biểu thức mã tham chiếu, cột bỏ qua khi so sánh)
@@ -324,7 +348,12 @@ AUDIT_TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "payments": ("ifnull((SELECT code FROM orders WHERE id=X.order_id),'')", ()),
     "deliveries": ("X.code", ()),
     "expenses": ("X.category", ()),
+    "users": ("X.username", ("pass_hash", "salt", "last_login")),
 }
+
+# Cột chứa đường dẫn file (sửa khi chuyển thư mục dữ liệu)
+PATH_COLUMNS = [("order_files", "path"), ("designs", "drawing_pdf"), ("designs", "drawing_png"),
+                ("jig_parts", "dxf_path"), ("cam_programs", "path"), ("deliveries", "pdf_path")]
 
 # Tên cột tiếng Việt hiển thị trong nhật ký
 AUDIT_LABELS: dict[str, str] = {
@@ -336,10 +365,11 @@ AUDIT_LABELS: dict[str, str] = {
     "email": "Email", "amount": "Số tiền", "paid_at": "Ngày TT", "qty": "Số lượng", "receiver": "Người nhận",
     "supplier_id": "Nhà CC", "expected_date": "Ngày dự kiến", "sent_at": "Ngày gửi", "category": "Loại",
     "spent_at": "Ngày chi", "order_id": "Đơn hàng", "board_json": "Dữ liệu bảng mạch",
+    "username": "Tên đăng nhập", "full_name": "Họ tên", "role": "Vai trò", "active": "Đang dùng",
 }
 TABLE_LABELS = {"orders": "Đơn hàng / báo giá", "customers": "Khách hàng", "purchase_orders": "Đơn mua hàng",
                 "payments": "Thanh toán", "deliveries": "Giao hàng", "expenses": "Chi phí",
-                "backup": "Sao lưu", "restore": "Khôi phục", "system": "Hệ thống"}
+                "users": "Người dùng", "backup": "Sao lưu", "restore": "Khôi phục", "system": "Hệ thống"}
 
 
 def os_user() -> str:
@@ -393,8 +423,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     # --- cập nhật phần mềm (smtjig/updater.py)
     "update_auto": "1",                 # tự kiểm tra bản mới khi mở phần mềm (1 lần/ngày)
     "update_source": "github:NguyenVuongkk/thay-toi-lam-viec",  # hoặc http(s)://.../latest.json, hoặc \\\\may-chu\\thu-muc
-    "update_last_check": "",
-    "update_skip_version": "",          # bản người dùng chọn "bỏ qua"
+    "data_root": "",                    # thư mục dữ liệu lần mở trước (tự sửa đường dẫn khi chuyển)
     # --- CAM: an toàn & kiểm tra chương trình
     "cam_clear_z": "10",                # Z an toàn chạy nhanh (tăng nếu đồ kẹp cao)
     "cam_start_z": "50",                # Z sau G43
@@ -460,14 +489,23 @@ DEFAULT_SETTINGS.update(_DFM)
 class Database:
     def __init__(self, path: Path | str):
         self.path = Path(path)
+        self.current_user: Optional[dict] = None      # người đã đăng nhập (None = chế độ 1 người)
+        self.session_id: Optional[int] = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._connect()
         self._seed()
 
     def _connect(self) -> None:
-        self.conn = sqlite3.connect(str(self.path))
+        # timeout: nhiều máy dùng chung file CSDL qua mạng → chờ khóa thay vì báo lỗi "database is locked"
+        self.conn = sqlite3.connect(str(self.path), timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA busy_timeout = 30000")
+        try:   # WAL không an toàn trên thư mục mạng → luôn dùng journal DELETE
+            if str(self.conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
+                self.conn.execute("PRAGMA journal_mode = DELETE")
+        except sqlite3.Error:
+            pass
         self.conn.executescript(SCHEMA)
         self._migrate()
         if self.conn.execute("SELECT 1 FROM settings LIMIT 1").fetchone():
@@ -489,6 +527,8 @@ class Database:
     # ------------------------------------------------------------ nhật ký thao tác
     @property
     def user(self) -> str:
+        if self.current_user:
+            return self.current_user.get("full_name") or self.current_user.get("username") or "?"
         try:
             r = self.conn.execute("SELECT value FROM settings WHERE key='operator_name'").fetchone()
         except sqlite3.Error:
@@ -550,6 +590,37 @@ class Database:
     @property
     def data_dir(self) -> Path:
         return self.path.parent
+
+    def relink_paths(self, old_dir: Path | str) -> int:
+        """Đổi đường dẫn file đã lưu trong CSDL từ thư mục dữ liệu cũ sang thư mục hiện tại.
+
+        Dùng sau khi chuyển dữ liệu sang thư mục mạng / máy khác. Trả về số ô đã sửa."""
+        old = str(old_dir).rstrip("\\/")
+        new = str(self.data_dir).rstrip("\\/")
+        if not old or old == new:
+            return 0
+        n = 0
+        for table, col in PATH_COLUMNS:
+            for r in self.conn.execute(f"SELECT id, {col} FROM {table} WHERE {col} IS NOT NULL AND {col}<>''"):
+                v = str(r[1])
+                if v[:len(old)].replace("/", "\\").lower() == old.replace("/", "\\").lower() \
+                        and v[len(old):len(old) + 1] in ("\\", "/"):
+                    self.conn.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (new + v[len(old):], r[0]))
+                    n += 1
+        self.conn.commit()
+        return n
+
+    def auto_relink(self) -> int:
+        """Nếu CSDL được mở ở thư mục khác lần trước và thư mục cũ không còn truy cập được
+        (copy sang máy khác / đổi thư mục mạng) thì sửa đường dẫn file theo thư mục mới."""
+        last = self.get_setting("data_root", "")
+        cur = str(self.data_dir)
+        n = 0
+        if last and last != cur and not Path(last).is_dir():
+            n = self.relink_paths(last)
+        if last != cur and (not last or not Path(last).is_dir() or n):
+            self.set_setting("data_root", cur)
+        return n
 
     def files_dir(self, *parts: str) -> Path:
         p = self.data_dir.joinpath("files", *parts)

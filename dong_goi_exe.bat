@@ -7,6 +7,7 @@ if not exist .venv (
 )
 .venv\Scripts\pip install pyinstaller
 .venv\Scripts\pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" run.py
+.venv\Scripts\python installer\thu_gon.py dist\SMTJigManager
 echo.
 echo Xong. File chay: dist\SMTJigManager\SMTJigManager.exe
 REM Bo cai (can Inno Setup 6: https://jrsoftware.org/isdl.php)

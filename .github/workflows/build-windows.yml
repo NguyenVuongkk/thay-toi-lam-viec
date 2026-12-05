@@ -56,6 +56,8 @@ jobs:
             Write-Error "Tag ${{ github.ref_name }} khac phien ban trong smtjig/__init__.py (v$v)"; exit 1
           }
       - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" --collect-all OCP run.py
+      - name: Thu gon ban dong goi (bo thu vien khong dung -> tai nhanh hon)
+        run: python installer/thu_gon.py dist/SMTJigManager
       - name: Mo thu file exe (selftest)
         shell: pwsh
         run: |

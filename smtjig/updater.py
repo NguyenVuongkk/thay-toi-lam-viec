@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import tempfile
 import urllib.request
 from dataclasses import dataclass
@@ -135,29 +136,138 @@ def should_notify(db, info: Optional[UpdateInfo]) -> bool:
     return bool(info) and localconfig.get("update_skip_version", "") != info.version
 
 
+SEGMENTS = 6                     # số luồng tải song song (như IDM) — đường quốc tế chậm thì càng có lợi
+MIN_SEGMENT = 4 * 1024 * 1024    # file nhỏ hơn 2 đoạn này thì tải 1 luồng
+RETRIES = 8
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _probe(url: str, timeout: float) -> tuple[str, int, bool]:
+    """(URL cuối sau chuyển hướng, kích thước, máy chủ có cho tải từng đoạn không)."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+        final = r.geturl()
+        cr = r.headers.get("Content-Range") or ""
+        m = re.search(r"/(\d+)\s*$", cr)
+        if r.status == 206 and m:
+            return final, int(m.group(1)), True
+        return final, int(r.headers.get("Content-Length") or 0), False
+
+
+def _fetch_range(url: str, path: Path, start: int, end: int, counter: list, lock, stop, timeout: float) -> None:
+    """Tải byte [start, end] vào `path`; đứt mạng thì tải TIẾP từ chỗ đã có (không tải lại từ đầu)."""
+    import time
+    last_err: Exception | None = None
+    for attempt in range(RETRIES):
+        have = path.stat().st_size if path.exists() else 0
+        if end >= 0 and start + have > end:
+            return
+        hdr = {"User-Agent": USER_AGENT}
+        if end >= 0 or have:
+            hdr["Range"] = f"bytes={start + have}-{end if end >= 0 else ''}"
+        try:
+            req = urllib.request.Request(url, headers=hdr)
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(path, "ab") as f:  # noqa: S310
+                if have and r.status != 206:      # máy chủ không cho tải tiếp -> làm lại
+                    f.truncate(0)
+                    with lock:
+                        counter[0] -= have
+                while True:
+                    if stop.is_set():
+                        raise _Cancelled()
+                    chunk = r.read(128 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    with lock:
+                        counter[0] += len(chunk)
+            if end < 0 or start + path.stat().st_size > end:
+                return
+        except _Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - lỗi mạng: chờ rồi tải tiếp
+            last_err = e
+        if stop.is_set():
+            raise _Cancelled()
+        time.sleep(min(2 ** attempt, 15))
+    raise IOError(f"Mạng chập chờn, tải không xong sau {RETRIES} lần thử: {last_err}")
+
+
+def _http_download(url: str, part: Path, progress, timeout: float, segments: int = SEGMENTS) -> None:
+    import threading
+    import time
+    final, total, ranges = _probe(url, timeout)
+    n = max(1, min(segments, total // MIN_SEGMENT)) if ranges and total else 1
+    if n == 1:
+        bounds = [(0, total - 1 if ranges and total else -1)]
+    else:
+        step = total // n
+        bounds = [(i * step, (i + 1) * step - 1 if i < n - 1 else total - 1) for i in range(n)]
+    pieces = [part.with_name(f"{part.name}.{i}") for i in range(n)]
+    counter = [sum(p.stat().st_size for p in pieces if p.exists())]   # phần đã tải lần trước
+    lock, stop = threading.Lock(), threading.Event()
+    errors: list[BaseException] = []
+
+    def run(i):
+        try:
+            _fetch_range(final, pieces[i], bounds[i][0], bounds[i][1], counter, lock, stop, timeout)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+            stop.set()
+
+    threads = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(n)]
+    for t in threads:
+        t.start()
+    try:
+        while any(t.is_alive() for t in threads):
+            time.sleep(0.2)
+            if progress:
+                progress(counter[0], total)        # gọi ở luồng chính (giao diện)
+    except BaseException:
+        stop.set()
+        for t in threads:
+            t.join(5)
+        raise                                      # giữ các đoạn đã tải để lần sau tải tiếp
+    real = [e for e in errors if not isinstance(e, _Cancelled)]
+    if real:
+        raise real[0]
+    with open(part, "wb") as fo:
+        for p in pieces:
+            with open(p, "rb") as fi:
+                shutil.copyfileobj(fi, fo, 1024 * 1024)
+    if total and part.stat().st_size != total:
+        part.unlink()
+        for p in pieces:
+            p.unlink(missing_ok=True)
+        raise IOError(f"File tải về thiếu ({part.stat().st_size if part.exists() else 0}/{total} byte), hãy thử lại.")
+    for p in pieces:
+        p.unlink(missing_ok=True)
+    if progress:
+        progress(total or part.stat().st_size, total)
+
+
+def download_dir(info: UpdateInfo) -> Path:
+    """Thư mục cố định theo phiên bản -> bị ngắt giữa chừng thì lần sau tải tiếp phần còn lại."""
+    return Path(tempfile.gettempdir()) / "smtjig_update" / re.sub(r"[^0-9A-Za-z._-]", "_", info.version)
+
+
 def download(info: UpdateInfo, dest_dir: Optional[Path] = None,
-             progress: Optional[Callable[[int, int], None]] = None, timeout: float = 30.0) -> Path:
-    """Tải bộ cài về thư mục tạm (hoặc chép từ ổ mạng). Trả về đường dẫn file."""
+             progress: Optional[Callable[[int, int], None]] = None, timeout: float = 30.0,
+             segments: int = SEGMENTS) -> Path:
+    """Tải bộ cài (nhiều luồng song song, tự tải tiếp khi đứt mạng) hoặc chép từ ổ mạng.
+    `progress(đã_tải, tổng)` được gọi ở luồng gọi hàm; ném ngoại lệ trong đó để hủy."""
     if not info.url:
         raise ValueError("Bản phát hành không có file bộ cài.")
-    dest_dir = Path(dest_dir or tempfile.mkdtemp(prefix="smtjig_update_"))
+    dest_dir = Path(dest_dir or download_dir(info))
     dest_dir.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^A-Za-z0-9._-]", "_", info.url.replace("\\", "/").rsplit("/", 1)[-1]) or "setup.exe"
     out = dest_dir / name
     part = out.with_suffix(out.suffix + ".part")
     if re.match(r"^https?://", info.url, re.I):
-        req = urllib.request.Request(info.url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as r, open(part, "wb") as f:  # noqa: S310
-            total = int(r.headers.get("Content-Length") or 0)
-            got = 0
-            while True:
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                if progress:
-                    progress(got, total)
+        _http_download(info.url, part, progress, timeout, segments)
     else:
         src = Path(info.url)
         total = src.stat().st_size

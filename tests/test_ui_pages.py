@@ -142,6 +142,13 @@ def test_production_flow(qapp, full_db, monkeypatch, tmp_path, no_popups):
     w.table.select_where(lambda r: r["id"] == j["id"])
     png = w.show_backplot()
     assert png and Path(png).exists()
+    # mô phỏng 2D/3D + kiểm tra, nhật ký chạy thử
+    monkeypatch.setattr("smtjig.ui.toolpath_view.ToolpathDialog.exec", lambda self: 0)
+    monkeypatch.setattr("smtjig.ui.toolpath_view.TrialDialog.exec", lambda self: 0)
+    sim = w.open_simulator()
+    assert sim is not None and sim.report is not None and sim.tbl.rowCount() > 0
+    assert full_db.q1("SELECT clamps FROM cam_programs WHERE id=?", (j["cam_program_id"],))["clamps"]
+    assert w.open_trial() is not None
     assert w.open_program() is not None
 
     # sao chép NC

@@ -35,6 +35,11 @@ class ToolInfo:
     flutes: int = 2
     flute_length: float = 20.0
     tool_material: str = "carbide"
+    h_offset_no: int = 0       # số bù H khai báo trong thư viện (0 = theo số T)
+    d_offset_no: int = 0       # số bù D (0 = theo số T)
+    length: float = 0.0        # giá trị bù H đo trên máy (mm), 0 = chưa đo
+    stickout: float = 0.0      # chiều dài nhô khỏi đầu kẹp (mm), 0 = chưa khai báo
+    holder_d: float = 0.0      # đường kính đầu kẹp (mm), 0 = chưa khai báo
 
     @property
     def radius(self) -> float:
@@ -42,13 +47,18 @@ class ToolInfo:
 
     @property
     def h_no(self) -> int:
-        """Số bù chiều dài H (quy ước H = số dao T)."""
-        return self.t_no
+        """Số bù chiều dài H (mặc định H = số dao T)."""
+        return self.h_offset_no or self.t_no
 
     @property
     def d_no(self) -> int:
-        """Số bù bán kính D (quy ước D = số dao T; chương trình không dùng G41/G42)."""
-        return self.t_no
+        """Số bù bán kính D (mặc định D = số dao T; chương trình không dùng G41/G42)."""
+        return self.d_offset_no or self.t_no
+
+    @property
+    def stickout_or_default(self) -> float:
+        """Chiều dài nhô dùng kiểm tra va chạm: giá trị khai báo, hoặc ước lượng lưỡi + 10 mm."""
+        return self.stickout if self.stickout > 0 else self.flute_length + 10.0
 
     def describe(self) -> str:
         """Chuỗi mô tả dạng 'T2 Dao phay ngón D6 2 me'."""
@@ -74,6 +84,13 @@ class CutParams:
 
 
 # ------------------------------------------------------------------ đọc DB
+def _get(row, key: str):
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return None
+
+
 def load_tools(db, kinds: Optional[Iterable[str]] = None) -> list[ToolInfo]:
     """Danh sách dao đang dùng (active=1), sắp theo số T."""
     rows = db.q("SELECT * FROM tools WHERE active=1 ORDER BY t_no")
@@ -82,7 +99,10 @@ def load_tools(db, kinds: Optional[Iterable[str]] = None) -> list[ToolInfo]:
         t = ToolInfo(t_no=int(r["t_no"]), name=r["name"], kind=r["kind"],
                      diameter=float(r["diameter"]), flutes=int(r["flutes"] or 2),
                      flute_length=float(r["flute_length"] or 20.0),
-                     tool_material=r["tool_material"] or "carbide")
+                     tool_material=r["tool_material"] or "carbide",
+                     h_offset_no=int(_get(r, "h_no") or 0), d_offset_no=int(_get(r, "d_no") or 0),
+                     length=float(_get(r, "h_offset") or 0), stickout=float(_get(r, "stickout") or 0),
+                     holder_d=float(_get(r, "holder_d") or 0))
         if kinds is None or t.kind in kinds:
             out.append(t)
     return out

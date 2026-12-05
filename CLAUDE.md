@@ -8,7 +8,7 @@
 
 ## Cấu trúc
 - `smtjig/workflow.py` — luồng tổng: nhận đơn → nạp Gerber → xác nhận kích thước linh kiện (tự học) → thiết kế sơ bộ → ước tính ngày giao → báo giá → duyệt → bóc tách/DXF/CNC/vật tư/PO/lịch máy → giao hàng.
-- `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
+- `gerber/` đọc Gerber/Excellon/PnP/BOM · `library/` thư viện linh kiện tự học · `design/` sinh jig + bản vẽ PDF/DXF · `cam/` G-code Fanuc (`fanuc.py` post cấu hình qua settings `post_*`, `verify.py` kiểm tra va chạm kẹp/chiều dài dao/quá chiều dày/hành trình, `offsets.py` đồng bộ bù dao G10, `trial.py` nhật ký chạy thử) · `planning/` lịch máy · `purchasing/` mua hàng/kho · `documents/` PDF (báo giá, PO, phiếu giao) · `reports/` thống kê · `ui/` giao diện.
 - `models.py` dataclass dùng chung, `db.py` schema + cài đặt mặc định + nhật ký thao tác (bảng `audit_log`, ghi bằng TEMP trigger cho các bảng trong `AUDIT_TABLES`; người thao tác = cài đặt `operator_name` hoặc user Windows).
 - `datasafety.py` sao lưu/khôi phục .zip (DB + files/), tự sao lưu mỗi ngày, `check_and_repair()` chạy trước khi mở DB lúc khởi động. UI: `ui/page_datasafety.py` (tab Cài đặt → Dữ liệu & sao lưu).
 
@@ -18,4 +18,4 @@
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Hạn chế đã biết
-%LPC% xử lý theo khung bao (xóa/cắt pad); ODB++ bỏ qua đối tượng cực âm; đo chiều cao trên ảnh cần ảnh chụp nghiêng và người dùng tự chấm đỉnh (`gerber/photo_align.py`, `ui/photo_align.py`); ODB++/IPC-2581 ở `gerber/cad.py`; chưa mô phỏng va chạm đồ kẹp; thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.
+Gerber chưa hỗ trợ %SR% (panel); %LPC% xử lý theo khung bao (xóa/cắt pad); ODB++ bỏ qua đối tượng cực âm; đo chiều cao trên ảnh cần ảnh chụp nghiêng và người dùng tự chấm đỉnh (`gerber/photo_align.py`, `ui/photo_align.py`); ODB++/IPC-2581 ở `gerber/cad.py`; va chạm đồ kẹp chỉ kiểm tra hình hộp (kẹp do người dùng khai báo), chưa mô phỏng bóc vật liệu; post Fanuc chưa được xác nhận trên máy thật (ghi nhật ký chạy thử); thông số cắt/giá phôi là giả định, người dùng cần nhập giá trị thật trong Cài đặt.

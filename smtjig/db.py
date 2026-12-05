@@ -402,6 +402,14 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "post_safe_line": "G21 G17 G40 G49 G80 G90",
     "post_version": "1",                # tăng khi sửa post, ghi vào header để truy vết
     "fanuc_offset_memory": "C",         # C: G10 L10/L11/L12/L13 ; A: G10 L11 P.. R..
+    # Hệ số thời gian thực tế / dự kiến (tự học từ giờ máy thực tế)
+    "time_factor_machining": "1",
+    "time_factor_assembly": "1",
+    "auto_calibrate": "1",              # 1 = tự chỉnh hệ số sau mỗi việc hoàn thành
+    "calibrate_min_samples": "3",       # số việc tối thiểu trước khi tự chỉnh
+    "calibrate_window": "30",           # lấy N việc gần nhất
+    "late_warn_days": "2",              # cảnh báo khi dự kiến giao sát hạn <= N ngày làm việc
+    "labor_cost_verified": "0",
 }
 
 # Cột thêm sau (CSDL cũ được bổ sung khi mở) : bảng -> [(cột, kiểu)]
@@ -414,8 +422,11 @@ MIGRATIONS: dict[str, list[tuple[str, str]]] = {
               ("holder_d", "REAL DEFAULT 0"),           # đường kính đầu kẹp / đai ốc collet (mm)
               ("machine_id", "INTEGER"),                # máy đang lắp dao (NULL = dùng chung)
               ("synced_at", "TEXT")],                   # lần cuối đồng bộ bù dao với máy
-    "machines": [("g54_x", "REAL"), ("g54_y", "REAL"), ("g54_z", "REAL")],  # tọa độ máy của gốc G54
+    "machines": [("g54_x", "REAL"), ("g54_y", "REAL"), ("g54_z", "REAL"),  # tọa độ máy của gốc G54
+                 ("verified", "INTEGER DEFAULT 0")],  # 1 = giờ máy đã nhập số thật
     "cam_programs": [("clamps", "TEXT DEFAULT ''")],   # JSON vị trí đồ kẹp đã kiểm tra
+    "materials": [("verified", "INTEGER DEFAULT 0")],       # 1 = giá/thông số cắt đã nhập số thật
+    "production_jobs": [("actual_minutes", "REAL")],        # giờ máy thực tế (phút) cho cả việc
 }
 
 
@@ -570,6 +581,9 @@ class Database:
     # ------------------------------------------------------------ seed
     def _seed(self) -> None:
         if self.q1("SELECT 1 FROM settings LIMIT 1"):
+            for k, v in DEFAULT_SETTINGS.items():   # khóa cài đặt mới của bản cập nhật
+                self.conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+            self.conn.commit()
             return
         for k, v in DEFAULT_SETTINGS.items():
             self.conn.execute("INSERT INTO settings(key,value) VALUES(?,?)", (k, v))

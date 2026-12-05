@@ -258,6 +258,7 @@ class ProductionPage(QWidget):
         ("qty", "SL"),
         ("program", "Chương trình"),
         ("est_minutes", "Thời gian DK", fmt_minutes),
+        ("actual_minutes", "Thực tế", lambda v: fmt_minutes(v) if v else ""),
         ("planned_start", "Bắt đầu DK", fmt_dt),
         ("planned_end", "Kết thúc DK", fmt_dt),
         ("status_text", "Trạng thái"),
@@ -292,6 +293,8 @@ class ProductionPage(QWidget):
         self.btn_finish = make_button("✔ Hoàn thành", self.finish_selected, "Báo xong việc đang chọn", BLUE)
         bar1.addWidget(self.btn_start)
         bar1.addWidget(self.btn_finish)
+        bar1.addWidget(make_button("Sửa giờ thực tế", self.edit_actual_selected,
+                                   "Nhập lại giờ thực tế của việc đã xong (dùng để chỉnh hệ số báo giá)"))
         bar1.addWidget(make_button("Ưu tiên đơn này", self.prioritize_selected,
                                    "Đưa đơn của việc đang chọn lên ưu tiên cao nhất rồi lập lịch lại"))
         bar1.addWidget(make_button("Lập lịch lại", self.reschedule, "Xếp lại thứ tự mọi việc chưa làm trên các máy"))
@@ -462,16 +465,47 @@ class ProductionPage(QWidget):
         if j["status"] == "done":
             info_box(self, "Đã xong", "Công việc này đã hoàn thành.")
             return False
-        msg = f"Xác nhận HOÀN THÀNH:\n{j['order_code']} — {j['display_name']} ({j['qty']} cái)?"
-        if j["status"] != "running":
-            msg += "\n\nLưu ý: công việc chưa được bấm «Bắt đầu»."
-        if not confirm(self, "Hoàn thành công việc", msg):
+        actual = self._ask_actual(j, "Hoàn thành công việc")
+        if actual is None:
             return False
         try:
-            S.finish_job(self.db, j["id"])
+            S.finish_job(self.db, j["id"], actual_minutes=actual)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Không cập nhật được", str(e))
             return False
+        self.refresh()
+        return True
+
+    def _ask_actual(self, j: dict, title: str) -> Optional[float]:
+        """Hỏi giờ thực tế (giờ). Trả về phút; 0 = không ghi; None = hủy."""
+        from ..planning.actuals import measured_minutes
+        from ..db import now_str
+        measured = j.get("actual_minutes") or (measured_minutes(self.db, j.get("started_at"), now_str())
+                                               if j.get("status") == "running" else None)
+        default = (measured or 0) / 60        # không đoán bằng số dự kiến để khỏi làm sai hệ số
+        msg = (f"{j['order_code']} — {j['display_name']} ({j['qty']} cái)\n"
+               f"Dự kiến: {float(j.get('est_minutes') or 0) / 60:.2f} giờ"
+               + (f", đo từ lúc bắt đầu: {measured / 60:.2f} giờ" if measured else
+                  "\n(Chưa bấm «Bắt đầu» nên không tự đo được)")
+               + "\n\nGiờ máy THỰC TẾ cho cả việc (nhập 0 nếu không muốn ghi):")
+        h, ok = QInputDialog.getDouble(self, title, msg, round(default, 2), 0, 1000, 2)
+        if not ok:
+            return None
+        return round(h * 60, 1)
+
+    def edit_actual_selected(self) -> bool:
+        j = self._need_job()
+        if not j:
+            return False
+        if j["status"] != "done":
+            info_box(self, "Chưa xong", "Chỉ sửa giờ thực tế cho việc đã hoàn thành. "
+                                        "Việc đang chạy: bấm «Hoàn thành» để nhập.")
+            return False
+        m = self._ask_actual(j, "Sửa giờ thực tế")
+        if not m:
+            return False
+        from ..planning.actuals import record_actual
+        record_actual(self.db, j["id"], m)
         self.refresh()
         return True
 

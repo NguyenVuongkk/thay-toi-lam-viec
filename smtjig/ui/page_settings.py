@@ -192,10 +192,11 @@ class CrudTab(QWidget):
                  order_by: str, title: str, note: str = "", parent=None,
                  can_delete: Optional[Callable[[dict], Optional[str]]] = None,
                  validator: Optional[Callable[[dict, Optional[dict]], Optional[str]]] = None,
-                 extra: Sequence[tuple[str, Callable]] = ()):
+                 mark_verified: bool = False, extra: Sequence[tuple[str, Callable]] = ()):
         super().__init__(parent)
         self.db, self.table, self.fields, self.order_by, self.title = db, table, fields, order_by, title
         self.can_delete, self.validator = can_delete, validator
+        self.mark_verified = mark_verified   # sửa/thêm = người dùng đã nhập số thật
         lay = QVBoxLayout(self)
         if note:
             lb = QLabel(note)
@@ -231,6 +232,8 @@ class CrudTab(QWidget):
             self, f"Thêm {self.title}", self.fields, None, self._validate(None))
         if not vals:
             return None
+        if self.mark_verified:
+            vals = {**vals, "verified": 1}
         try:
             rid = self.db.insert(self.table, **vals)
         except Exception as e:  # noqa: BLE001
@@ -248,6 +251,8 @@ class CrudTab(QWidget):
             self, f"Sửa {self.title}", self.fields, row, self._validate(row))
         if not vals:
             return False
+        if self.mark_verified:
+            vals = {**vals, "verified": 1}
         try:
             self.db.update(self.table, row["id"], **vals)
         except Exception as e:  # noqa: BLE001
@@ -292,6 +297,10 @@ def _yes(v: Any) -> str:
     return "Có" if v else "Không"
 
 
+def _verified(v: Any) -> str:
+    return "Số thật" if v else "⚠ GIẢ ĐỊNH"
+
+
 # --------------------------------------------------------------------------- trang
 WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 COMPANY_FIELDS = [("company_name", "Tên công ty"), ("company_address", "Địa chỉ"),
@@ -321,7 +330,8 @@ class SettingsPage(QWidget):
              ("travel_y", "Hành trình Y", _num_text), ("travel_z", "Hành trình Z", _num_text),
              ("max_rpm", "Trục chính max (v/ph)", _num_text), ("tool_slots", "Số ổ dao"),
              ("g54_x", "G54 X", _num_text), ("g54_y", "G54 Y", _num_text), ("g54_z", "G54 Z", _num_text),
-             ("hourly_cost", "Chi phí/giờ", money), ("active", "Đang hoạt động", _yes), ("notes", "Ghi chú")],
+             ("hourly_cost", "Chi phí/giờ", money), ("verified", "Số liệu", _verified),
+             ("active", "Đang hoạt động", _yes), ("notes", "Ghi chú")],
             [("name", "Tên máy", "text", {"required": True}),
              ("kind", "Loại", "choice", {"choices": MACHINE_KINDS}),
              ("controller", "Bộ điều khiển", "choice", {"choices": CONTROLLERS, "editable": True}),
@@ -344,7 +354,7 @@ class SettingsPage(QWidget):
             note="Máy loại «Phay CNC» được dùng để xếp lịch gia công; máy loại «Lắp ráp» dùng cho tổ lắp ráp/QC. "
                  "Máy ngừng hoạt động sẽ không được xếp việc. Tọa độ máy G54 (đọc ở OFFSET > WORK, thường là số âm) "
                  "dùng để kiểm tra chương trình có vượt hành trình không; để 0 nếu chưa đo.",
-            can_delete=self._machine_can_delete, validator=self._machine_validate)
+            can_delete=self._machine_can_delete, validator=self._machine_validate, mark_verified=True)
         self.tabs.addTab(self.machines_tab, "Máy CNC")
 
         self.tools_tab = CrudTab(
@@ -392,7 +402,7 @@ class SettingsPage(QWidget):
              ("vc", "vc (m/phút)", _num_text), ("fz", "fz (mm/răng)", _num_text),
              ("ap_factor", "ap (×D)", _num_text), ("price_per_dm3", "Giá phôi / dm³", money),
              ("density", "Khối lượng riêng (g/cm³)", _num_text), ("max_temp", "Nhiệt độ max (°C)", _num_text),
-             ("notes", "Ghi chú")],
+             ("verified", "Số liệu", _verified), ("notes", "Ghi chú")],
             [("name", "Tên vật liệu", "text", {"required": True}),
              ("category", "Nhóm", "choice", {"choices": MAT_CATS}),
              ("vc", "Tốc độ cắt vc", "float", {"min": 1, "max": 2000, "decimals": 0, "suffix": " m/phút",
@@ -409,13 +419,17 @@ class SettingsPage(QWidget):
              ("notes", "Ghi chú", "text")],
             "name", "vật liệu",
             note="Thông số cắt dùng cho dao carbide; phần mềm tự quy đổi theo đường kính dao. "
-                 "Giá phôi dùng để tính giá vốn khi báo giá.",
-            validator=self._material_validate)
+                 "Giá phôi dùng để tính giá vốn khi báo giá. Dòng «⚠ GIẢ ĐỊNH» là số mẫu lúc cài đặt — "
+                 "sửa thành số thật (hoặc nhập từ Excel) để báo giá chính xác.",
+            validator=self._material_validate, mark_verified=True,
+            extra=[("Xuất bảng giá Excel...", self.export_prices),
+                           ("Nhập bảng giá từ Excel/CSV...", self.import_prices)])
         self.tabs.addTab(self.materials_tab, "Vật liệu")
         from .page_datasafety import DataSafetyTab
         self.data_tab = DataSafetyTab(db, self)
         self.tabs.addTab(self.data_tab, "Dữ liệu && sao lưu")
         self.tabs.addTab(self._build_post(), "Post Fanuc && an toàn CAM")
+        self.tabs.addTab(self._build_factors(), "Giờ thực tế && hệ số")
         self.refresh()
 
     # ------------------------------------------------------------------ tab Công ty
@@ -671,6 +685,7 @@ class SettingsPage(QWidget):
             "fanuc_program_start": str(self.sp_ostart.value()),
             **prefixes,
         }
+        vals["labor_cost_verified"] = "1"
         for k, v in vals.items():
             self.db.set_setting(k, v)
         info_box(self, "Đã lưu", "Đã lưu lịch làm việc và chi phí.\n"
@@ -832,6 +847,124 @@ class SettingsPage(QWidget):
         info_box(self, "Đã xuất", f"Đã lưu chương trình bù dao:\n{path}\n\nChạy trên máy rồi kiểm tra lại bảng "
                                   "OFFSET. Dao chưa có giá trị H bị bỏ qua.")
         return path
+    # ------------------------------------------------------------------ bảng giá Excel
+    def export_prices(self, path: Any = None) -> Optional[str]:
+        from PySide6.QtWidgets import QFileDialog
+        from ..costdata import export_template
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Xuất bảng giá", "bang_gia_phoi_gio_may.xlsx",
+                                                  "Excel (*.xlsx)")
+        if not path:
+            return None
+        try:
+            export_template(self.db, path)
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không xuất được", e)
+            return None
+        info_box(self, "Đã xuất", f"Đã lưu {path}\n\nSửa giá phôi, thông số cắt (sheet «Vat lieu») và đơn giá "
+                                  "giờ máy (sheet «May») rồi dùng «Nhập bảng giá» để cập nhật.")
+        return str(path)
+
+    def import_prices(self, path: Any = None) -> Optional[dict]:
+        from PySide6.QtWidgets import QFileDialog
+        from ..costdata import import_cost_data
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Nhập bảng giá", "", "Excel/CSV (*.xlsx *.csv)")
+        if not path:
+            return None
+        try:
+            res = import_cost_data(self.db, path)
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không đọc được file", e)
+            return None
+        self.refresh()
+        msg = (f"Đã cập nhật {res['materials']} vật liệu (thêm mới {res['added']}) và "
+               f"{res['machines']} máy.")
+        if res["errors"]:
+            msg += "\n\nBỏ qua các dòng lỗi:\n" + "\n".join(res["errors"][:15])
+        info_box(self, "Nhập bảng giá", msg)
+        return res
+
+    # ------------------------------------------------------------------ tab Giờ thực tế & hệ số
+    def _build_factors(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        note = QLabel("Mỗi khi báo «Hoàn thành» một việc, phần mềm ghi giờ thực tế (tự đo từ lúc bấm «Bắt đầu», "
+                      "hoặc số người dùng nhập). Hệ số = tổng giờ thực tế / tổng giờ dự kiến của các việc gần nhất. "
+                      "Hệ số được nhân vào thời gian gia công/lắp ráp khi BÁO GIÁ và khi XẾP LỊCH MÁY.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#1e3a8a; background:#eff6ff; padding:6px; border-radius:4px;")
+        lay.addWidget(note)
+        box = QGroupBox("Hệ số thời gian")
+        form = QFormLayout(box)
+        self.sp_f_mach = _num_widget("float", {"min": 0.5, "max": 3, "decimals": 3, "step": 0.05})
+        self.sp_f_asm = _num_widget("float", {"min": 0.5, "max": 3, "decimals": 3, "step": 0.05})
+        self.chk_auto_cal = QCheckBox("Tự chỉnh hệ số sau mỗi việc hoàn thành")
+        self.sp_cal_min = _num_widget("int", {"min": 1, "max": 100})
+        self.sp_cal_win = _num_widget("int", {"min": 3, "max": 500})
+        self.sp_late_warn = _num_widget("int", {"min": 0, "max": 30, "suffix": " ngày làm việc"})
+        form.addRow("Hệ số gia công CNC:", self.sp_f_mach)
+        form.addRow("Hệ số lắp ráp:", self.sp_f_asm)
+        form.addRow("", self.chk_auto_cal)
+        form.addRow("Số việc tối thiểu để tự chỉnh:", self.sp_cal_min)
+        form.addRow("Lấy số liệu của N việc gần nhất:", self.sp_cal_win)
+        form.addRow("Cảnh báo trễ khi dự phòng còn ≤:", self.sp_late_warn)
+        lay.addWidget(box)
+        self.lb_accuracy = QLabel()
+        self.lb_accuracy.setTextFormat(Qt.RichText)
+        lay.addWidget(self.lb_accuracy)
+        bar = QHBoxLayout()
+        bar.addWidget(_btn("Tính lại hệ số từ số liệu thực tế", self.recalibrate))
+        bar.addWidget(_btn("Lưu", self.save_factors, True))
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        lay.addStretch(1)
+        return w
+
+    def _load_factors(self) -> None:
+        from ..planning.actuals import accuracy
+        g = lambda k, d: self._f(k, d)  # noqa: E731
+        self.sp_f_mach.setValue(g("time_factor_machining", 1))
+        self.sp_f_asm.setValue(g("time_factor_assembly", 1))
+        self.chk_auto_cal.setChecked(self.db.get_setting("auto_calibrate", "1") == "1")
+        self.sp_cal_min.setValue(int(g("calibrate_min_samples", 3)))
+        self.sp_cal_win.setValue(int(g("calibrate_window", 30)))
+        self.sp_late_warn.setValue(int(g("late_warn_days", 2)))
+        rows = []
+        for st in accuracy(self.db).values():
+            ratio = f"{st['ratio']:.2f}" if st["ratio"] else "—"
+            rows.append(f"<tr><td>{st['name']}</td><td align=right>{st['count']}</td>"
+                        f"<td align=right>{st['est_minutes'] / 60:.1f}</td>"
+                        f"<td align=right>{st['actual_minutes'] / 60:.1f}</td><td align=right>{ratio}</td>"
+                        f"<td align=right><b>{st['factor']:.3f}</b></td></tr>")
+        self.lb_accuracy.setText(
+            "<table cellpadding=4 border=1 style='border-collapse:collapse'>"
+            "<tr><th>Loại việc</th><th>Số việc có giờ thực tế</th><th>Dự kiến (giờ)</th><th>Thực tế (giờ)</th>"
+            "<th>Thực tế / dự kiến</th><th>Hệ số đang dùng</th></tr>" + "".join(rows) + "</table>")
+
+    def save_factors(self) -> bool:
+        vals = {"time_factor_machining": f"{self.sp_f_mach.value():g}",
+                "time_factor_assembly": f"{self.sp_f_asm.value():g}",
+                "auto_calibrate": "1" if self.chk_auto_cal.isChecked() else "0",
+                "calibrate_min_samples": str(int(self.sp_cal_min.value())),
+                "calibrate_window": str(int(self.sp_cal_win.value())),
+                "late_warn_days": str(int(self.sp_late_warn.value()))}
+        for k, v in vals.items():
+            self.db.set_setting(k, v)
+        self._load_factors()
+        info_box(self, "Đã lưu", "Đã lưu hệ số. Báo giá mới và lần «Lập lịch lại» tiếp theo sẽ dùng hệ số này.")
+        return True
+
+    def recalibrate(self) -> dict:
+        from ..planning.actuals import calibrate
+        ch = calibrate(self.db)
+        self._load_factors()
+        if ch:
+            info_box(self, "Đã chỉnh hệ số", "\n".join(f"{'Gia công' if k == 'machining' else 'Lắp ráp'}: {v:.3f}"
+                                                      for k, v in ch.items()))
+        else:
+            info_box(self, "Hệ số", "Không thay đổi (chưa đủ số việc có giờ thực tế, hoặc hệ số đã đúng).")
+        return ch
 
     # ------------------------------------------------------------------ kiểm tra danh mục
     def _machine_can_delete(self, row: dict) -> Optional[str]:
@@ -872,3 +1005,4 @@ class SettingsPage(QWidget):
         self.materials_tab.refresh()
         self.data_tab.refresh()
         self._load_post()
+        self._load_factors()

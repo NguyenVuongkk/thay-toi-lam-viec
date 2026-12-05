@@ -194,12 +194,17 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
     lead = purchase_lead_days(db, design, sets)
     est = estimate_delivery(db, machining, asm_min, lead)
 
-    mach_min = sum(m["minutes"] for m in machining)
+    from .costdata import assumed_items
+    from .planning.actuals import time_factor
+    f_mach, f_asm = time_factor(db, "machining"), time_factor(db, "assembly")
+    assumptions = assumed_items(db, {p.material for p in design.parts})
+    raw_mach_min = sum(m["minutes"] for m in machining)
+    mach_min = raw_mach_min * f_mach          # đã hiệu chỉnh theo giờ máy thực tế
     rate = db.q1("SELECT AVG(hourly_cost) r FROM machines WHERE kind='cnc_mill' AND active=1")["r"] or 150000
     labor = float(db.get_setting("labor_cost_per_hour", "60000"))
     material_cost = estimate_material_cost(db, design, sets)
     machining_cost = mach_min / 60 * float(rate)
-    assembly_cost = asm_min / 60 * labor
+    assembly_cost = asm_min * f_asm / 60 * labor
     design_cost = 2 * labor  # 2 giờ kỹ sư kiểm tra/hoàn thiện bản vẽ
     total_cost = material_cost + machining_cost + assembly_cost + design_cost
     margin = float(db.get_setting("default_margin", "0.35"))
@@ -218,6 +223,10 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
         "sets": sets,
         "machining": machining,
         "machining_minutes": round(mach_min, 1),
+        "machining_minutes_raw": round(raw_mach_min, 1),
+        "time_factor_machining": f_mach,
+        "time_factor_assembly": f_asm,
+        "assumptions": assumptions,
         "assembly_minutes": round(asm_min, 1),
         "purchase_lead_days": lead,
         "material_cost": round(material_cost),
@@ -236,7 +245,8 @@ def estimate_order(db: Database, order_id: int, design: Optional[JigDesign] = No
         "requested_date": req,
         "meets_requested": meets,
         "details": est["details"],
-        "warnings": warns + list(est.get("warnings", [])),
+        "warnings": warns + list(est.get("warnings", []))
+        + [f"Số giả định — {a}" for a in assumptions],
     }
     O._log(db, order_id, f"Ước tính: gia công {mach_min / 60:.1f} giờ, có thể giao {dd:%d/%m/%Y}")
     return result

@@ -200,6 +200,8 @@ class _Planner:
         self.group_window = int(group_window_days if group_window_days is not None
                                 else _setting_float(db, "sched_group_window_days", DEFAULT_GROUP_WINDOW_DAYS))
         self.workers = max(1.0, _setting_float(db, "assembly_workers", 1))
+        from .actuals import time_factor
+        self.factors = {k: time_factor(db, k) for k in ("machining", "assembly")}
         self.warnings: list[str] = []
         self.jobs: dict[int, _Job] = {}
         self.machines: list[_Machine] = []
@@ -234,6 +236,7 @@ class _Planner:
                      priority=int(r["priority"] or 0),
                      due=self._due_dt(r["promised_date"] or r["requested_date"]),
                      machine_id=r["machine_id"], seq_hint=i, order_code=r["order_code"])
+            self._scale(j)
             if j.status == "done":
                 j.end = parse_dt(r["finished_at"]) or parse_dt(r["planned_end"]) or self.now
                 j.start = parse_dt(r["started_at"]) or j.end
@@ -289,7 +292,15 @@ class _Planner:
                 j.status = "blocked" if rel else "pending"
 
     # ---------------------------------------------------------- mô phỏng
+    def _scale(self, j: _Job) -> None:
+        """Nhân hệ số thời gian (thực tế/dự kiến) cho việc chưa xong."""
+        f = self.factors.get(j.kind, 1.0)
+        if j.status != "done" and f != 1.0:
+            j.est *= f
+            j.setup *= f
+
     def add_virtual(self, j: _Job) -> None:
+        self._scale(j)
         self.jobs[j.id] = j
 
     def duration(self, j: _Job, m: _Machine) -> float:
@@ -574,13 +585,20 @@ def start_job(db: Database, job_id: int, operator: str = "") -> None:
         set_status(db, j["order_id"], "assembly", "bắt đầu lắp ráp")
 
 
-def finish_job(db: Database, job_id: int) -> None:
+def finish_job(db: Database, job_id: int, actual_minutes: Optional[float] = None) -> None:
+    """Báo xong việc. actual_minutes: giờ thực tế (phút, cả việc) người dùng nhập; None = tự đo
+    từ lúc bấm Bắt đầu đến lúc Hoàn thành (theo lịch làm việc). Số thực tế dùng để tự chỉnh hệ số."""
     from ..orders import set_status
+    from .actuals import measured_minutes, record_actual
     j = db.q1("SELECT * FROM production_jobs WHERE id=?", (job_id,))
     if not j:
         raise KeyError(f"Không tìm thấy công việc id={job_id}")
     t = now_str()
     db.update("production_jobs", job_id, status="done", finished_at=t, started_at=j["started_at"] or t)
+    if actual_minutes is None and j["started_at"]:
+        actual_minutes = measured_minutes(db, j["started_at"], t)
+    if actual_minutes and actual_minutes > 0:
+        record_actual(db, job_id, actual_minutes)
     jobs = _order_jobs(db, j["order_id"])
     o = db.q1("SELECT status FROM orders WHERE id=?", (j["order_id"],))
     mach = [x for x in jobs if x["kind"] == "machining"]

@@ -419,12 +419,14 @@ def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
             n_progs += 1
 
     step_dir = None
-    try:
-        res3d = export_step(db, order_id, design)
-        step_dir = odir / "step"
-        warns += res3d.collisions
-    except Exception as e:  # noqa: BLE001
-        warns.append(f"Chưa xuất được STEP 3D: {e}")
+    from .design import step3d
+    if step3d.available():          # phần 3D tạm gác: bản đóng gói không kèm OpenCascade -> bỏ qua im lặng
+        try:
+            res3d = export_step(db, order_id, design)
+            step_dir = odir / "step"
+            warns += res3d.collisions
+        except Exception as e:  # noqa: BLE001
+            warns.append(f"Chưa xuất được STEP 3D: {e}")
 
     plan_materials_for_order(db, order_id, design)
     po_ids = auto_create_pos(db)

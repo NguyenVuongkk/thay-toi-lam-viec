@@ -1187,6 +1187,8 @@ class OrderDialog(QDialog, TaskRunner):
         self.b_step.setToolTip("Xuất mô hình 3D từng chi tiết + bản lắp ráp với bảng mạch (kiểm tra va chạm) "
                                "để mở trong SolidWorks/Inventor/NX/FreeCAD")
         self.b_step.clicked.connect(self.export_step)
+        from ..design import step3d
+        self.b_step.setVisible(step3d.available())   # phần 3D tạm gác (bản đóng gói không kèm OpenCascade)
         hb.addWidget(self.b_pdf)
         hb.addWidget(self.b_step)
         hb.addWidget(self.b_ddir)

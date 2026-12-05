@@ -605,6 +605,18 @@ def _write(root: Path, name: str, kind: str) -> Path:
     return p
 
 
+def _write_bundle(root: Path, files) -> dict[str, Path]:
+    """Ghi bộ file; tên chỉ khác hoa/thường (board.GTL / board.gtl) để ở thư mục con riêng —
+    Windows không phân biệt hoa/thường nên ghi chung 1 thư mục thì file sau đè file trước."""
+    out, seen = {}, set()
+    for name, kind, _ in files:
+        key = name.lower()
+        d = root / "_dup" if key in seen else root
+        seen.add(key)
+        out[name] = _write(d, name, kind)
+    return out
+
+
 def evaluate(root: Path) -> tuple[int, int, list[str]]:
     ok = total = 0
     fails: list[str] = []
@@ -619,7 +631,7 @@ def evaluate(root: Path) -> tuple[int, int, list[str]]:
             fails.append(f"{name} [{kind}] -> {got} (cần {want})")
     for bname, files in BUNDLES.items():
         d = root / f"b_{bname}"
-        paths = {name: _write(d, name, kind) for name, kind, _ in files}
+        paths = _write_bundle(d, files)
         roles = identify_layers(list(paths.values()))
         for name, kind, want in files:
             got = roles.get(paths[name], "?")
@@ -643,7 +655,7 @@ def test_identify_single(tmp_path, name, kind, want):
 @pytest.mark.parametrize("bundle", list(BUNDLES))
 def test_identify_bundle(tmp_path, bundle):
     files = BUNDLES[bundle]
-    paths = {name: _write(tmp_path, name, kind) for name, kind, _ in files}
+    paths = _write_bundle(tmp_path, files)
     roles = identify_layers(list(paths.values()))
     got = {name: roles[p] for name, p in paths.items()}
     assert got == {name: want for name, _, want in files}
@@ -652,7 +664,7 @@ def test_identify_bundle(tmp_path, bundle):
 def test_identify_accuracy_report(tmp_path, capsys):
     ok, total, fails = evaluate(tmp_path)
     with capsys.disabled():
-        print(f"\n[nhận diện Gerber] đúng {ok}/{total} ({100.0 * ok / total:.1f}%)")
+        print(f"\n[nhan dien Gerber] dung {ok}/{total} ({100.0 * ok / total:.1f}%)")   # ASCII: console Windows cp1252
     assert ok == total, "\n".join(fails)
 
 

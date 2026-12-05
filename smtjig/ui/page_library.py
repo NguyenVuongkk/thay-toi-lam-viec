@@ -15,8 +15,9 @@ from ..library.components import ComponentLibrary, estimate_dims, normalize_pack
 from .common import busy, confirm, error_box, fmt_dt, info_box
 from .page_production import BLUE, ColorTable, make_button
 
-SOURCE_NAMES = {"builtin": "Có sẵn", "manual": "Nhập tay", "learned": "Tự học", "estimated": "Ước lượng"}
-SOURCE_FG = {"manual": "#1d4ed8", "learned": "#15803d", "estimated": "#b45309"}
+SOURCE_NAMES = {"builtin": "Có sẵn", "manual": "Nhập tay", "learned": "Tự học", "estimated": "Ước lượng",
+                "tentative": "Tạm (chưa chắc)"}
+SOURCE_FG = {"manual": "#1d4ed8", "learned": "#15803d", "estimated": "#b45309", "tentative": "#b45309"}
 CSV_FIELDS = ["package_key", "description", "length", "width", "height", "is_tht", "source", "times_seen",
               "aliases", "part_numbers"]
 

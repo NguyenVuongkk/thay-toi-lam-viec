@@ -258,6 +258,7 @@ class ProductionPage(QWidget):
         ("qty", "SL"),
         ("program", "Chương trình"),
         ("est_minutes", "Thời gian DK", fmt_minutes),
+        ("actual_minutes", "Thực tế", lambda v: fmt_minutes(v) if v else ""),
         ("planned_start", "Bắt đầu DK", fmt_dt),
         ("planned_end", "Kết thúc DK", fmt_dt),
         ("status_text", "Trạng thái"),
@@ -292,6 +293,8 @@ class ProductionPage(QWidget):
         self.btn_finish = make_button("✔ Hoàn thành", self.finish_selected, "Báo xong việc đang chọn", BLUE)
         bar1.addWidget(self.btn_start)
         bar1.addWidget(self.btn_finish)
+        bar1.addWidget(make_button("Sửa giờ thực tế", self.edit_actual_selected,
+                                   "Nhập lại giờ thực tế của việc đã xong (dùng để chỉnh hệ số báo giá)"))
         bar1.addWidget(make_button("Ưu tiên đơn này", self.prioritize_selected,
                                    "Đưa đơn của việc đang chọn lên ưu tiên cao nhất rồi lập lịch lại"))
         bar1.addWidget(make_button("Lập lịch lại", self.reschedule, "Xếp lại thứ tự mọi việc chưa làm trên các máy"))
@@ -304,6 +307,11 @@ class ProductionPage(QWidget):
         bar2.addWidget(QLabel("Chương trình CNC:"))
         bar2.addWidget(make_button("Mở chương trình CNC", self.open_program, "Mở thư mục chứa file .NC của việc đang chọn"))
         bar2.addWidget(make_button("Xem đường chạy dao", self.show_backplot, "Hình mô phỏng đường chạy dao nhìn từ trên"))
+        bar2.addWidget(make_button("Mô phỏng 2D/3D && kiểm tra", self.open_simulator,
+                                   "Xem đường chạy dao 2D/3D, kiểm tra va chạm kẹp, chiều dài dao, "
+                                   "quá chiều dày phôi, vượt hành trình máy"))
+        bar2.addWidget(make_button("Chạy thử trên máy", self.open_trial,
+                                   "Quy trình chạy thử + ghi nhật ký kết quả trên máy thật để chỉnh post"))
         bar2.addWidget(make_button("Sao chép file NC ra USB/thư mục...", self.copy_nc,
                                    "Chép file .NC của các việc đang chọn (hoặc cả máy nếu không chọn)"))
         bar2.addStretch(1)
@@ -457,16 +465,47 @@ class ProductionPage(QWidget):
         if j["status"] == "done":
             info_box(self, "Đã xong", "Công việc này đã hoàn thành.")
             return False
-        msg = f"Xác nhận HOÀN THÀNH:\n{j['order_code']} — {j['display_name']} ({j['qty']} cái)?"
-        if j["status"] != "running":
-            msg += "\n\nLưu ý: công việc chưa được bấm «Bắt đầu»."
-        if not confirm(self, "Hoàn thành công việc", msg):
+        actual = self._ask_actual(j, "Hoàn thành công việc")
+        if actual is None:
             return False
         try:
-            S.finish_job(self.db, j["id"])
+            S.finish_job(self.db, j["id"], actual_minutes=actual)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Không cập nhật được", str(e))
             return False
+        self.refresh()
+        return True
+
+    def _ask_actual(self, j: dict, title: str) -> Optional[float]:
+        """Hỏi giờ thực tế (giờ). Trả về phút; 0 = không ghi; None = hủy."""
+        from ..planning.actuals import measured_minutes
+        from ..db import now_str
+        measured = j.get("actual_minutes") or (measured_minutes(self.db, j.get("started_at"), now_str())
+                                               if j.get("status") == "running" else None)
+        default = (measured or 0) / 60        # không đoán bằng số dự kiến để khỏi làm sai hệ số
+        msg = (f"{j['order_code']} — {j['display_name']} ({j['qty']} cái)\n"
+               f"Dự kiến: {float(j.get('est_minutes') or 0) / 60:.2f} giờ"
+               + (f", đo từ lúc bắt đầu: {measured / 60:.2f} giờ" if measured else
+                  "\n(Chưa bấm «Bắt đầu» nên không tự đo được)")
+               + "\n\nGiờ máy THỰC TẾ cho cả việc (nhập 0 nếu không muốn ghi):")
+        h, ok = QInputDialog.getDouble(self, title, msg, round(default, 2), 0, 1000, 2)
+        if not ok:
+            return None
+        return round(h * 60, 1)
+
+    def edit_actual_selected(self) -> bool:
+        j = self._need_job()
+        if not j:
+            return False
+        if j["status"] != "done":
+            info_box(self, "Chưa xong", "Chỉ sửa giờ thực tế cho việc đã hoàn thành. "
+                                        "Việc đang chạy: bấm «Hoàn thành» để nhập.")
+            return False
+        m = self._ask_actual(j, "Sửa giờ thực tế")
+        if not m:
+            return False
+        from ..planning.actuals import record_actual
+        record_actual(self.db, j["id"], m)
         self.refresh()
         return True
 
@@ -603,6 +642,45 @@ class ProductionPage(QWidget):
                         "Nét liền xanh: dao cắt • Nét đứt đỏ: chạy dao nhanh (G00) • Khung đen: phôi. "
                         "Gốc X0 Y0 ở góc dưới-trái phôi.").exec()
         return png
+
+    def simulator_dialog(self, j: dict):
+        from ..cam.tooling import load_machine
+        from .toolpath_view import ToolpathDialog
+        p = self._program_of(j)
+        if not p:
+            return None
+        text = p.read_text(encoding="utf-8", errors="replace")
+        dims = stock_from_gcode(text) or (float(j.get("stock_x") or 0), float(j.get("stock_y") or 0))
+        machine = load_machine(self.db, j.get("machine_id")) if j.get("machine_kind") == "cnc_mill" else None
+        title = f"{j.get('program')} {j.get('part_no') or ''} {j.get('side_name') or ''}".strip()
+        return ToolpathDialog(self.db, text, dims[0] or 200, dims[1] or 150, float(j.get("thickness") or 0),
+                              machine, title, j.get("cam_program_id"), self)
+
+    def open_simulator(self):
+        j = self._need_job()
+        if not j:
+            return None
+        try:
+            dlg = busy(lambda: self.simulator_dialog(j))
+        except Exception as e:  # noqa: BLE001
+            error_box(self, "Không mô phỏng được", e)
+            return None
+        if dlg:
+            dlg.exec()
+        return dlg
+
+    def open_trial(self):
+        from .toolpath_view import TrialDialog
+        j = self._need_job()
+        if not j:
+            return None
+        if not j.get("cam_program_id"):
+            info_box(self, "Không có chương trình", "Chọn một việc gia công có chương trình CNC.")
+            return None
+        dlg = TrialDialog(self.db, j.get("cam_program_id"), j.get("program_no"), j.get("machine_id"),
+                          f"{j.get('program')} {j.get('part_no') or ''}", self)
+        dlg.exec()
+        return dlg
 
     def nc_files_to_copy(self) -> list[Path]:
         rows = self.table.selected_rows() or [j for j in self.jobs if j["status"] != "done"]

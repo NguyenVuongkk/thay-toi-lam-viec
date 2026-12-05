@@ -20,6 +20,7 @@ Polygon = list[Point]
 
 # ---------------------------------------------------------------- hằng số
 JIG_TYPES: dict[str, str] = {
+    "smt_carrier": "Carrier SMT (khay chạy suốt dây chuyền)",
     "wave_pallet": "Pallet hàn sóng",
     "reflow_carrier": "Carrier reflow",
     "print_support": "Jig đỡ in kem",
@@ -152,6 +153,9 @@ class Feature:
       - "counterbore": khoét bậc cho đầu vít: d = đường kính bậc, depth = sâu bậc
       - "chamfer": vát mép cạnh dưới cửa sổ hàn (polygon, depth = chiều sâu vát)
       - "slot": rãnh chạy dao router: polyline (polygon không khép kín), width, depth
+      - "engrave": khắc chữ 1 nét `text`, góc dưới-trái (x,y), width = chiều cao chữ, d = góc xoay,
+                   depth = sâu khắc, polygon = khung bao chữ; text rỗng = khắc theo nét polygon
+                   (vd mũi tên chiều chạy băng tải)
     side: mặt gia công "top" hoặc "bottom" (bottom => phải lật phôi, gá lần 2)
     """
     kind: str
@@ -164,6 +168,9 @@ class Feature:
     width: float = 0.0
     note: str = ""
     tolerance: str = ""   # ví dụ "H7" cho lỗ chốt định vị
+    role: str = ""        # vai trò để vẽ/đặt layer: seat / rail / handle / finger / window / engrave / arrow
+    text: str = ""        # chuỗi khắc (kind="engrave")
+    align: str = ""       # canh chữ khắc (chỉ để ghi nhớ; x,y đã là góc dưới-trái): left / center / right
 
 
 @dataclass

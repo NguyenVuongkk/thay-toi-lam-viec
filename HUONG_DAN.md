@@ -31,12 +31,36 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 - **Vật liệu:** giá phôi (VND/dm³), tốc độ cắt. Các số mặc định chỉ là giả định.
 - **Lịch làm việc:** giờ làm/ngày, số ca, ngày nghỉ, chi phí nhân công, % lợi nhuận mục tiêu.
 
+### Nhập số thật thay số giả định
+- Cột **Số liệu** ở tab *Máy CNC* và *Vật liệu* ghi «⚠ GIẢ ĐỊNH» cho các số mẫu lúc cài đặt. Khi anh sửa
+  một dòng rồi bấm Lưu, dòng đó chuyển thành «Số thật». Bấm Lưu ở tab *Lịch làm việc & chi phí* thì chi phí
+  nhân công cũng được tính là số thật.
+- Nhập nhanh nhiều dòng: tab *Vật liệu* → **Xuất bảng giá Excel...**, sửa giá phôi, vc, fz, ap (sheet «Vat lieu»)
+  và đơn giá giờ máy (sheet «May») → **Nhập bảng giá từ Excel/CSV...**. Ô để trống thì giữ số cũ. Số cũ đã đúng
+  thì ghi `DA NHAP` ở cột «Trang thai». Số có thể viết kiểu `350.000` hoặc `0,03`.
+- Khi còn số giả định, phần ước tính báo giá và trang Tổng quan sẽ hiện cảnh báo.
+
+### Giờ máy thực tế và hệ số báo giá
+- Khi bấm **Hoàn thành**, phần mềm hỏi giờ máy thực tế của cả việc. Nếu công nhân đã bấm *Bắt đầu*, ô này
+  điền sẵn thời gian đo được (theo giờ làm việc). Nhập 0 nếu không muốn ghi. Việc đã xong thì sửa bằng nút
+  **Sửa giờ thực tế** (tick «Hiện cả việc đã xong»).
+- **Hệ số = tổng giờ thực tế / tổng giờ dự kiến** của 30 việc gần nhất, tính riêng cho gia công CNC và lắp ráp.
+  Phần mềm chỉ chỉnh sau khi có từ 3 việc trở lên và giới hạn trong khoảng 0,5–3. Hệ số được nhân vào giờ
+  máy khi **báo giá** và khi **lập lịch máy**. Xem hoặc chỉnh tay ở *Cài đặt → Giờ thực tế & hệ số*.
+
+### Cảnh báo trễ hạn giao
+Trang Tổng quan mô phỏng lại lịch máy (có nhân hệ số) và cảnh báo từng đơn:
+- ⛔ **ĐÃ TRỄ HẠN:** quá hạn giao mà chưa giao.
+- ⚠ **SẼ TRỄ:** ngày giao dự kiến muộn hơn hạn.
+- ⏳ **SÁT HẠN:** còn ít ngày dự phòng (mặc định ≤ 2 ngày làm việc), vật tư về sát hạn, việc đang chạy vượt
+  120% giờ dự kiến, hoặc đơn chưa chốt/chưa duyệt bản vẽ mà sắp tới hạn.
+
 ## 3. Quy trình một đơn hàng
 
 | Bước | Anh làm | Phần mềm làm |
 |---|---|---|
 | 1 | **Đơn hàng → Đơn hàng mới**: khách, loại jig, số lượng, ngày khách cần | Tạo mã đơn `DH-YYMM-xxx`, trạng thái *Đang báo giá* |
-| 2 | Nạp file: Gerber (.zip hoặc từng file), file khoan, Pick&Place, BOM, ảnh bảng mạch | Đọc đường viền, lỗ, pad, vị trí linh kiện; tự dò lệch gốc tọa độ giữa PnP và Gerber |
+| 2 | Nạp file: Gerber (.zip hoặc từng file), file khoan, Pick&Place, BOM, ảnh bảng mạch — hoặc ODB++ (.tgz / thư mục) / IPC-2581 (.xml, .cvg) | Đọc đường viền, lỗ, pad, vị trí linh kiện; tự dò lệch gốc tọa độ giữa PnP và Gerber; panel `%SR%` tự trải ra và nhân linh kiện theo panel; ODB++/IPC-2581 lấy luôn kích thước, chiều cao gói linh kiện |
 | 3 | Xác nhận kích thước các linh kiện tô vàng (chưa rõ chiều cao) | **Tự học**: lưu vào Thư viện linh kiện, lần sau gặp lại tự điền |
 | 4 | Bấm **Tạo thiết kế sơ bộ** | Sinh jig theo loại: hốc bảng mạch, hốc tránh linh kiện, cửa sổ hàn, chốt H7, rãnh router...; bản vẽ PDF A3 |
 | 5 | Bấm **Ước tính thời gian & ngày giao** | Lập trình CNC thử để tính giờ máy, xếp vào hàng đợi hiện tại, cộng thời gian chờ vật tư, lắp ráp, QC → **ngày có thể giao** và giá đề xuất |
@@ -59,9 +83,10 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
 - **Bản vẽ sơ bộ:** chỉ là đề xuất tự động. **Kỹ sư phải kiểm tra trước khi duyệt**, đặc biệt các mục cảnh báo màu đỏ.
 
 ## 5. Giới hạn hiện tại (sẽ cải tiến sau)
-- Gerber: chưa hỗ trợ lặp bước `%SR%` (panel ghép) và vùng clear `%LPC%`. Rãnh phay trong file khoan được đổi thành chuỗi lỗ.
+- Gerber: lớp âm `%LPC%` được xử lý theo khung bao (pad bị xóa hẳn hoặc bị cắt một phía); hình khoét phức tạp hơn chỉ xấp xỉ. Rãnh phay trong file khoan được đổi thành chuỗi lỗ.
+- ODB++: bỏ qua đối tượng cực âm (có cảnh báo); symbol tự định nghĩa lấy theo khung bao.
 - Không có file Pick&Place: phần mềm đoán linh kiện từ cụm pad kem, độ tin cậy thấp, cần xác nhận nhiều.
-- Ảnh bảng mạch hiện chỉ lưu để tham khảo, **chưa tự nhận diện linh kiện từ ảnh**.
+- Ảnh bảng mạch: nút **Căn ảnh với Gerber / đo chiều cao...** ở tab Bảng mạch. Chấm ≥ 4 điểm (4 góc bảng, lỗ định vị) để chồng ảnh lên Gerber; ảnh **chụp nghiêng 30–60°** thì phần mềm vẽ khối linh kiện theo chiều cao và cho chấm đỉnh linh kiện để đo chiều cao (sai số khoảng 0,1–0,3 mm mỗi pixel chấm lệch). Ảnh chụp thẳng góc chỉ đối chiếu 2D. Phần mềm **chưa tự nhận diện linh kiện từ ảnh** — người dùng tự chấm.
 - Chưa mô phỏng va chạm đồ kẹp. Kẹp phôi ngoài vùng chạy dao, Z an toàn 10 mm.
 - Mỗi lần chỉ một máy tính dùng (SQLite). Có thể nâng cấp lên máy chủ LAN sau.
 
@@ -78,3 +103,10 @@ Chi phí cố định hằng tháng (điện, lương, thuê xưởng...) nhập
   - `workflow.py`: quy trình tổng
 - Kiểm thử: `python -m pytest tests -q`
 - Dữ liệu mẫu: `samples/demo_board.zip` (tạo lại bằng `python samples/make_sample.py`)
+
+## An toàn dữ liệu (Cài đặt → Dữ liệu & sao lưu)
+- **Sao lưu ngay** (Ctrl+B) / **Sao lưu ra file...**: tạo file .zip gồm cơ sở dữ liệu và toàn bộ file đính kèm (Gerber, PDF, DXF, chương trình CNC).
+- **Tự sao lưu mỗi ngày**: bật sẵn. Phần mềm sao lưu khi mở và kiểm tra lại mỗi giờ; giữ 30 bản tự động gần nhất (bản thủ công không bị xóa). Nên chọn thư mục sao lưu ở ổ khác, USB hoặc thư mục đồng bộ Google Drive/OneDrive.
+- **Khôi phục**: chọn file .zip (hoặc bấm đúp vào bản trong danh sách). Phần mềm tự sao lưu dữ liệu hiện tại trước khi ghi đè.
+- **Nhật ký thao tác**: ghi tự động mọi lần tạo/sửa/xóa đơn hàng, báo giá (đơn giá, giá vốn, ngày hứa giao...), khách hàng, PO, thanh toán, giao hàng, chi phí — kèm người sửa và thời điểm. Nhập tên **Người đang dùng máy** để nhật ký ghi đúng người. Trong cửa sổ đơn hàng có nút **Nhật ký sửa đổi**.
+- **Kiểm tra khi khởi động**: phần mềm tự kiểm tra cơ sở dữ liệu; nếu hỏng sẽ giữ bản lỗi (corrupt_*.db), tự sửa hoặc lấy bản sao lưu gần nhất và báo cho bạn biết.

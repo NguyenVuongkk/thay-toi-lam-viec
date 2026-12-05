@@ -6,7 +6,7 @@ import sys
 import traceback
 from typing import Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QStackedWidget, QTextBrowser,
@@ -139,6 +139,19 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self.statusBar().showMessage(f"Dữ liệu: {db.path}")
         self.nav.setCurrentRow(0)
+        # tự sao lưu hằng ngày: kiểm tra mỗi giờ (phần mềm để mở qua đêm vẫn sao lưu ngày mới)
+        self.backup_timer = QTimer(self)
+        self.backup_timer.timeout.connect(self.auto_backup)
+        self.backup_timer.start(60 * 60 * 1000)
+
+    def auto_backup(self) -> None:
+        from ..datasafety import run_auto_backup
+        try:
+            p = run_auto_backup(self.db)
+            if p:
+                self.statusBar().showMessage(f"Đã tự sao lưu: {p}", 15000)
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Tự sao lưu lỗi: {e}", 30000)
 
     # ------------------------------------------------------------------ trang
     def _make_page(self, name: str, mod: str, cls: str) -> QWidget:
@@ -222,6 +235,17 @@ class MainWindow(QMainWindow):
         a.triggered.connect(lambda: self.refresh_page())
         mf.addAction(a)
         mf.addSeparator()
+        a = QAction("Sao lưu dữ liệu ngay", self)
+        a.setShortcut("Ctrl+B")
+        a.triggered.connect(lambda: self._data_tab().backup_now())
+        mf.addAction(a)
+        a = QAction("Khôi phục dữ liệu...", self)
+        a.triggered.connect(lambda: self._data_tab().restore_from())
+        mf.addAction(a)
+        a = QAction("Nhật ký thao tác && sao lưu...", self)
+        a.triggered.connect(self._data_tab)
+        mf.addAction(a)
+        mf.addSeparator()
         a = QAction("Thoát", self)
         a.triggered.connect(self.close)
         mf.addAction(a)
@@ -237,6 +261,11 @@ class MainWindow(QMainWindow):
         a = QAction("Giới thiệu", self)
         a.triggered.connect(self.show_about)
         mh.addAction(a)
+
+    def _data_tab(self):
+        page = self.show_page("settings")
+        page.tabs.setCurrentWidget(page.data_tab)
+        return page.data_tab
 
     def guide_dialog(self) -> QDialog:
         dlg = QDialog(self)
@@ -285,7 +314,7 @@ def main() -> int:
     app.setOrganizationName("SMTJigManager")
     apply_style(app)
     try:
-        db = get_db()
+        db = open_db_checked()
         if not db.q1("SELECT 1 FROM component_lib LIMIT 1"):
             from ..library.components import ComponentLibrary
             ComponentLibrary(db).seed_builtin()
@@ -294,4 +323,30 @@ def main() -> int:
         return 1
     w = MainWindow(db)
     w.show()
+    rep = getattr(db, "startup_report", None)
+    if rep is not None and (rep.repaired or not rep.ok):
+        QMessageBox.warning(w, "Đã kiểm tra & sửa cơ sở dữ liệu", rep.text())
+    QTimer.singleShot(3000, w.auto_backup)
     return app.exec()
+
+
+def open_db_checked() -> Database:
+    """Kiểm tra + sửa CSDL trước khi mở, ghi kết quả vào nhật ký nếu có sửa."""
+    import sqlite3
+    from ..datasafety import check_and_repair
+    from ..db import default_data_dir
+    path = default_data_dir() / "smtjig.db"
+    bdir = ""
+    try:  # đọc thư mục sao lưu người dùng đã chọn (nếu CSDL còn đọc được)
+        c = sqlite3.connect(str(path))
+        r = c.execute("SELECT value FROM settings WHERE key='backup_dir'").fetchone()
+        c.close()
+        bdir = r[0] if r and r[0] else ""
+    except sqlite3.Error:
+        pass
+    rep = check_and_repair(path, bdir)
+    db = get_db(path)
+    db.startup_report = rep
+    if rep.repaired or not rep.ok:
+        db.log_action("system", "check", None, "", rep.text())
+    return db

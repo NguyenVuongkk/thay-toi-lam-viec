@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 import re
+import tarfile
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -14,44 +16,12 @@ from typing import Iterable, Optional
 
 from smtjig.models import BoardData, Component, Hole, Pad, Point, Polygon
 
-from .excellon import looks_like_excellon, parse_excellon, plated_from_name
+from .excellon import parse_excellon
 from .gerber import GerberLayer, looks_like_gerber, parse_gerber
-from .pnp import looks_like_bom, looks_like_pnp, parse_bom, parse_pnp
-
-ROLES = ("outline", "top_copper", "bottom_copper", "top_paste", "bottom_paste", "top_silk",
-         "bottom_silk", "top_mask", "bottom_mask", "drill_pth", "drill_npth", "drill", "pnp",
-         "bom", "photo", "unknown")
-
-PHOTO_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"}
-TABLE_EXT = {".csv", ".txt", ".tsv", ".xlsx", ".xlsm", ".xls", ".pos", ".mnt", ".mnb", ".tab", ".lst"}
-
-EXT_ROLE: dict[str, str] = {
-    ".gko": "outline", ".gm1": "outline", ".gml": "outline", ".gm": "outline", ".gmb": "outline",
-    ".oln": "outline", ".dim": "outline", ".outline": "outline", ".boardoutline": "outline",
-    ".gtl": "top_copper", ".gbl": "bottom_copper", ".cmp": "top_copper", ".sol": "bottom_copper",
-    ".top": "top_copper", ".bot": "bottom_copper",
-    ".gtp": "top_paste", ".gbp": "bottom_paste", ".crc": "top_paste", ".crs": "bottom_paste",
-    ".tsp": "top_paste", ".bsp": "bottom_paste",
-    ".gto": "top_silk", ".gbo": "bottom_silk", ".plc": "top_silk", ".pls": "bottom_silk",
-    ".gts": "top_mask", ".gbs": "bottom_mask", ".stc": "top_mask", ".sts": "bottom_mask",
-    ".drl": "drill", ".xln": "drill", ".exc": "drill", ".drd": "drill", ".nc": "drill",
-    ".tap": "drill", ".dri": "drill",
-    ".pos": "pnp", ".mnt": "pnp", ".mnb": "pnp",
-}
-
-KICAD_LAYER: dict[str, str] = {
-    "edge_cuts": "outline", "edge.cuts": "outline",
-    "f_cu": "top_copper", "f.cu": "top_copper", "b_cu": "bottom_copper", "b.cu": "bottom_copper",
-    "f_paste": "top_paste", "f.paste": "top_paste", "b_paste": "bottom_paste", "b.paste": "bottom_paste",
-    "f_silks": "top_silk", "f.silks": "top_silk", "f_silkscreen": "top_silk", "f.silkscreen": "top_silk",
-    "b_silks": "bottom_silk", "b.silks": "bottom_silk", "b_silkscreen": "bottom_silk",
-    "b.silkscreen": "bottom_silk",
-    "f_mask": "top_mask", "f.mask": "top_mask", "b_mask": "bottom_mask", "b.mask": "bottom_mask",
-}
-
-GERBER_ROLES = {"outline", "top_copper", "bottom_copper", "top_paste", "bottom_paste",
-                "top_silk", "bottom_silk", "top_mask", "bottom_mask"}
-DRILL_ROLES = {"drill", "drill_pth", "drill_npth"}
+from .identify import (DRILL_ROLES, GERBER_ROLES, INFO_GERBER_ROLES, NC_ROLES, ROLE_LABELS,  # noqa: F401
+                       ROLES, identify_layer, identify_layers)
+from .identify import TABLE_EXT, read_head as _read_head
+from .pnp import looks_like_bom, parse_bom, parse_pnp
 
 
 # ---------------------------------------------------------------- gom file
@@ -71,16 +41,42 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
             return
         if not p.is_file():
             return
+        low = p.name.lower()
+        if low.endswith((".tgz", ".tar.gz", ".tar")) and depth < 3:
+            try:
+                dest = work_dir / _unique_name(work_dir, re.sub(r"\.(tgz|tar\.gz|tar)$", "", p.name, flags=re.I))
+                dest.mkdir(parents=True, exist_ok=True)
+                with tarfile.open(p) as t:
+                    for m in t.getmembers():
+                        nm = m.name
+                        if not m.isfile() or nm.startswith("/") or ".." in Path(nm).parts:
+                            continue
+                        t.extract(m, dest, set_attrs=False)
+                for q in sorted(dest.rglob("*")):
+                    if q.is_file() and not q.name.startswith("."):
+                        add(q, depth + 1)
+            except (tarfile.TarError, OSError):
+                out.append(p)
+            return
         if p.suffix.lower() == ".zip" and depth < 3:
             try:
                 dest = work_dir / _unique_name(work_dir, p.stem)
                 dest.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(p) as z:
                     for info in z.infolist():
-                        nm = info.filename
-                        if info.is_dir() or nm.startswith("/") or ".." in Path(nm).parts:
+                        nm = _zip_name(info).replace("\\", "/")
+                        parts = Path(nm).parts
+                        if info.is_dir() or nm.startswith("/") or ".." in parts or not parts \
+                                or re.match(r"^[A-Za-z]:", nm):
                             continue
-                        z.extract(info, dest)
+                        q = dest.joinpath(*(re.sub(r'[<>:"|?*\x00-\x1f]', "_", x).rstrip(" .") or "_"
+                                             for x in parts))
+                        q.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            with z.open(info) as src, open(q, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                        except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, OSError):
+                            q.unlink(missing_ok=True)      # mục hỏng / có mật khẩu: bỏ qua, giữ các file khác
                 for q in sorted(dest.rglob("*")):
                     if q.is_file() and "__MACOSX" not in q.parts and not q.name.startswith("."):
                         add(q, depth + 1)
@@ -101,6 +97,24 @@ def collect_files(paths: Iterable[Path | str], work_dir: Path | str) -> list[Pat
     return uniq
 
 
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    """Tên file trong zip; zip tạo trên Windows Trung/Nhật/Việt không bật cờ UTF-8 nên Python đọc
+    nhầm thành cp437 ("╢е▓у.gbr") -> thử giải mã lại UTF-8, GBK, Shift-JIS."""
+    nm = info.filename
+    if info.flag_bits & 0x800 or nm.isascii():
+        return nm
+    try:
+        raw = nm.encode("cp437")
+    except UnicodeEncodeError:
+        return nm
+    for enc in ("utf-8", "gbk", "shift_jis", "cp1258"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return nm
+
+
 def _unique_name(base: Path, stem: str) -> str:
     name = re.sub(r"[^\w.-]", "_", stem) or "zip"
     i, cand = 1, name
@@ -110,140 +124,12 @@ def _unique_name(base: Path, stem: str) -> str:
     return cand
 
 
-# ---------------------------------------------------------------- nhận diện lớp
-def _read_head(p: Path, n: int = 65536) -> str:
-    try:
-        with open(p, "rb") as f:
-            data = f.read(n)
-    except OSError:
-        return ""
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    return data.decode("utf-8", errors="replace")
+_AUTO_REF = re.compile(r"^(?:LKC?\d+|\?T?\d+)$")
 
 
-def _role_from_x2(text: str) -> Optional[str]:
-    m = re.search(r"TF\.FileFunction,([^*\r\n%]*)", text)
-    if not m:
-        return None
-    f = [x.strip().lower() for x in m.group(1).split(",")]
-    kind = f[0] if f else ""
-    side = ""
-    for x in f[1:]:
-        if x in ("top", "bot", "bottom"):
-            side = "top" if x == "top" else "bottom"
-    if kind == "profile":
-        return "outline"
-    if kind == "copper":
-        if not side:
-            return "unknown"
-        return f"{side}_copper"
-    if kind == "paste" and side:
-        return f"{side}_paste"
-    if kind == "legend" and side:
-        return f"{side}_silk"
-    if kind == "soldermask" and side:
-        return f"{side}_mask"
-    if kind == "nonplated":
-        return "drill_npth"
-    if kind == "plated":
-        return "drill_pth"
-    if kind in ("mixedplating",):
-        return "drill"
-    return None
-
-
-def _role_from_name(p: Path) -> Optional[str]:
-    stem = p.stem.lower()
-    name = p.name.lower()
-    m = re.search(r"(edge[._]cuts|[fb][._](?:cu|paste|silks|silkscreen|mask))$", stem)
-    if m:
-        return KICAD_LAYER.get(m.group(1).replace(".", "_"), KICAD_LAYER.get(m.group(1)))
-    n = re.sub(r"[^a-z0-9]", "", name)
-    side = "top" if re.search(r"(top|front|(^|[^a-z])f[._])", name) else \
-        "bottom" if re.search(r"(bot|bottom|back|(^|[^a-z])b[._])", name) else ""
-    if any(k in n for k in ("edgecut", "outline", "boardoutline", "profile", "keepout", "dimension")):
-        return "outline"
-    if "paste" in n or "cream" in n:
-        return f"{side}_paste" if side else None
-    if "silk" in n or "legend" in n or "overlay" in n:
-        return f"{side}_silk" if side else None
-    if "mask" in n or "resist" in n or "solderstop" in n:
-        return f"{side}_mask" if side else None
-    if ("copper" in n or "layer" in n or n.endswith("cu")) and side:
-        return f"{side}_copper"
-    return None
-
-
-def _drill_role(p: Path, text: str) -> str:
-    x2 = _role_from_x2(text)
-    if x2 in DRILL_ROLES:
-        return x2
-    pl = plated_from_name(p.name)
-    if pl is False:
-        return "drill_npth"
-    if pl is True:
-        return "drill_pth"
-    up = text.upper().replace(" ", "")
-    if "TYPE=NON_PLATED" in up and "TYPE=PLATED" not in up:
-        return "drill_npth"
-    if "TYPE=PLATED" in up and "NON_PLATED" not in up:
-        return "drill_pth"
-    return "drill"
-
-
-def identify_layer(p: Path) -> str:
-    """Vai trò của một file (xem ROLES)."""
-    p = Path(p)
-    ext = p.suffix.lower()
-    if ext in PHOTO_EXT:
-        return "photo"
-    if ext in (".xlsx", ".xlsm", ".xls"):
-        if looks_like_pnp(p) and not re.search(r"bom", p.name, re.I):
-            return "pnp"
-        return "bom"
-    text = _read_head(p)
-    if not text.strip():
-        return "unknown"
-    if looks_like_gerber(text):
-        x2 = _role_from_x2(text)
-        if x2 in DRILL_ROLES:
-            return x2                     # file khoan dạng Gerber X2
-        if x2:
-            return x2
-        r = _role_from_name(p)
-        if r:
-            return r
-        r = EXT_ROLE.get(ext)
-        if r in GERBER_ROLES:
-            return r
-        return "unknown"
-    if looks_like_excellon(text):
-        return _drill_role(p, text)
-    if ext in TABLE_EXT or ext == "":
-        try:
-            if ext in (".pos", ".mnt", ".mnb") or looks_like_pnp(p):
-                return "pnp"
-            if looks_like_bom(p):
-                return "bom"
-        except Exception:  # noqa: BLE001
-            pass
-    r = EXT_ROLE.get(ext)
-    if r in DRILL_ROLES:
-        return "drill"
-    return "unknown"
-
-
-def identify_layers(files: Iterable[Path | str]) -> dict[Path, str]:
-    """Nhận diện vai trò từng file: dựa trên X2 TF.FileFunction > tên KiCad > phần mở rộng."""
-    out: dict[Path, str] = {}
-    for f in files:
-        p = Path(f)
-        try:
-            out[p] = identify_layer(p)
-        except Exception:  # noqa: BLE001
-            out[p] = "unknown"
-    return out
+def is_auto_ref(ref: str) -> bool:
+    """Ký hiệu do phần mềm tự đặt khi không có file PnP (LK12 / LKC3; bản cũ: ?12 / ?T3)."""
+    return bool(_AUTO_REF.match(ref or ""))
 
 
 # ---------------------------------------------------------------- hình học
@@ -531,8 +417,50 @@ def _rect(b) -> Polygon:
     return [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
 
 
+def _outline_from_regions(layers: list[GerberLayer], warns: list[str]) -> Optional[Polygon]:
+    """Lớp viền xuất dạng vùng tô (G36, nét viền đã đổi thành đa giác mảnh).
+
+    Gộp các vùng → đa giác vành; biên ngoài lùi vào nửa bề rộng nét = đường tâm viền.
+    """
+    try:
+        from shapely.geometry import Polygon as SP
+        from shapely.ops import unary_union
+    except ImportError:  # pragma: no cover
+        return None
+    polys = []
+    for L in layers:
+        for rg in L.regions:
+            if rg.dark and len(rg.points) >= 3:
+                g = SP(rg.points).buffer(0)
+                if not g.is_empty:
+                    polys.append(g)
+    if len(polys) < 2:
+        return None
+    u = unary_union([g.buffer(0.002) for g in polys])
+    gs = list(getattr(u, "geoms", [u]))
+    big = max(gs, key=lambda g: SP(g.exterior).area)
+    ext = SP(big.exterior)
+    if big.area > 0.5 * ext.area:          # vùng tô đặc (không phải nét viền) → không xử lý ở đây
+        return None
+    # bề rộng nét ≈ diện tích vành / nửa tổng chu vi (ngoài + trong)
+    per = big.exterior.length + sum(i.length for i in big.interiors)
+    w = 2 * big.area / per if per > 0 else 0.0
+    w = min(max(w, 0.0), 1.0)
+    g = ext.buffer(-w / 2, join_style="mitre") if w > 0.005 else ext
+    if g.is_empty:
+        return None
+    g = max(getattr(g, "geoms", [g]), key=lambda q: q.area).simplify(0.002)
+    warns.append(f"Lớp viền dạng vùng tô — đã lấy đường tâm nét (nét ~{w:.2f} mm)")
+    pts = [(round(x, 4), round(y, 4)) for x, y in list(g.exterior.coords)[:-1]]
+    return pts if polygon_area(pts) > 0 else pts[::-1]
+
+
 def build_outline(layers: list[GerberLayer], warns: list[str]) -> Optional[Polygon]:
     """Đường viền = vòng kín diện tích lớn nhất trong lớp outline."""
+    if any(len(L.regions) >= 2 for L in layers) and not any(L.draws for L in layers):
+        rg = _outline_from_regions(layers, warns)
+        if rg:
+            return rg
     polylines: list[list[Point]] = []
     for L in layers:
         polylines.extend(L.polylines(include_regions=True))
@@ -551,6 +479,14 @@ def build_outline(layers: list[GerberLayer], warns: list[str]) -> Optional[Polyg
         bb = _bbox_pts(best)
         inner = [lp for lp in loops[1:] if (b := _bbox_pts(lp)) and bb and
                  b[0] >= bb[0] and b[2] <= bb[2] and b[1] >= bb[1] and b[3] <= bb[3]]
+        sibling = [lp for lp in loops[1:] if (b := _bbox_pts(lp)) and bb and
+                   (b[0] >= bb[2] - 1e-6 or b[2] <= bb[0] + 1e-6 or b[1] >= bb[3] - 1e-6 or b[3] <= bb[1] + 1e-6)
+                   and abs(polygon_area(lp)) >= 0.5 * abs(polygon_area(best))]
+        if sibling:   # panel: nhiều bảng rời nhau -> lấy khung bao cả panel
+            env = _bbox_pts([p for lp in [best] + sibling for p in lp])
+            warns.append(f"Lớp viền có {len(sibling) + 1} bảng rời nhau (panel) — dùng khung bao cả panel "
+                         f"{env[2] - env[0]:.1f}×{env[3] - env[1]:.1f} mm")
+            return _rect(env)
         if inner:
             warns.append(f"Đường viền có {len(inner)} vùng khoét bên trong — chưa đưa vào dữ liệu bảng mạch")
         if opened:
@@ -604,12 +540,16 @@ def _tht_hole_group(c: Component, holes: list[Hole]) -> list[Hole]:
 
 def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str = "") -> BoardData:
     """Phân tích bộ file bảng mạch -> BoardData đã chuẩn hóa gốc tọa độ và điền kích thước linh kiện."""
-    from smtjig.library.components import ComponentLibrary, estimate_from_pads
 
     warns: list[str] = []
     files = [Path(f) for f in files]
-    if any(f.is_dir() or f.suffix.lower() == ".zip" for f in files):
+    if any(f.is_dir() or f.suffix.lower() in (".zip", ".tgz", ".tar") or f.name.lower().endswith(".tar.gz")
+           for f in files):
         files = collect_files(files, Path(tempfile.mkdtemp(prefix="smtjig_")))
+    from .cad import find_cad_source
+    cad_src = find_cad_source(files)
+    if cad_src is not None:
+        return _analyze_cad(cad_src, files, db, thickness, name)
     roles = identify_layers(files)
     if not name:
         stems = [p.stem for p, r in roles.items() if r in GERBER_ROLES]
@@ -619,6 +559,14 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
     unknown_files = [p.name for p, r in roles.items() if r == "unknown"]
     if unknown_files:
         warns.append("Không nhận diện được file: " + ", ".join(unknown_files[:10]))
+    dup_files = [p.name for p, r in roles.items() if r == "duplicate"]
+    if dup_files:
+        warns.append("Bỏ qua file trùng / phiên bản cũ: " + ", ".join(dup_files[:10]))
+    for role in sorted(GERBER_ROLES - {"outline"}):
+        same = [p.name for p, r in roles.items() if r == role]
+        if len(same) > 1:
+            warns.append(f"Nhiều file cùng là {ROLE_LABELS.get(role, role)}: {', '.join(same[:5])} — "
+                         "đang dùng tất cả, cần kiểm tra lại")
 
     # ---- đường viền
     outline = build_outline(_load_gerbers(roles, "outline", warns), warns) \
@@ -652,6 +600,14 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             L = parse_gerber(p)
             for f in L.flashes:
                 holes.append(Hole(f.x, f.y, round(f.w, 4), r != "drill_npth"))
+            for rg in L.regions:     # lỗ vẽ dạng vùng tô tròn
+                if not rg.dark or len(rg.points) < 3:
+                    continue
+                b = _bbox_pts(rg.points)
+                w, h = b[2] - b[0], b[3] - b[1]
+                if w > 0 and abs(w - h) < 0.05 * max(w, h) + 0.01:
+                    holes.append(Hole((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, round((w + h) / 2, 4),
+                                      r != "drill_npth"))
             continue
         hw: list[str] = []
         holes.extend(parse_excellon(p, hw, default_plated=dp))
@@ -715,6 +671,11 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
 
     W = board.width
     H = board.height
+    panel = _panel_of(_load_gerbers(roles, "outline", []) + copper["top"] + copper["bottom"]
+                      + paste["top"] + paste["bottom"])
+    if panel:
+        warns.append(f"Gerber dạng panel {panel.nx}×{panel.ny} (bước {panel.dx:.2f} × {panel.dy:.2f} mm) — "
+                     f"kích thước bảng là kích thước cả panel")
 
     def inside_frac(dx: float, dy: float) -> float:
         if not comps or not board.outline:
@@ -752,6 +713,8 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             warns.append(f"{len(out)} linh kiện nằm ngoài bảng mạch sau khi dời gốc: " + ", ".join(out[:10]))
         elif has_pads and sc < 0.5:
             warns.append("Vị trí linh kiện trong PnP không khớp tốt với pad kem hàn — cần kiểm tra gốc tọa độ")
+        if panel:
+            comps = replicate_for_panel(comps, panel, W, H, warns)
 
         # ghép BOM
         if bom_rows:
@@ -781,7 +744,7 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
                 b = _pads_bbox(cl)
                 L, Wd = b[2] - b[0], b[3] - b[1]
                 k += 1
-                comps.append(Component(ref=f"?{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
+                comps.append(Component(ref=f"LK{k}", package=f"AUTO_{L:.1f}x{Wd:.1f}",
                                        x=round((b[0] + b[2]) / 2, 4), y=round((b[1] + b[3]) / 2, 4),
                                        side=s, length=round(L, 3), width=round(Wd, 3)))
         # cụm lỗ PTH lớn -> linh kiện cắm giả
@@ -808,21 +771,120 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
             dmax = max(pth[g].d for g in grp)
             L, Wd = max(xs) - min(xs) + dmax + 1.5, max(ys) - min(ys) + dmax + 1.5
             t += 1
-            comps.append(Component(ref=f"?T{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
+            comps.append(Component(ref=f"LKC{t}", package=f"AUTO_THT_{L:.1f}x{Wd:.1f}",
                                    x=round((max(xs) + min(xs)) / 2, 4), y=round((max(ys) + min(ys)) / 2, 4),
                                    side="top", length=round(L, 3), width=round(Wd, 3), is_tht=True))
         if comps:
             warns.append(f"Không có file PnP — đã tự gom {len(comps)} linh kiện từ pad/lỗ khoan "
-                         f"(ref '?n'), cần người dùng xác nhận")
+                         "(ký hiệu LK… = linh kiện dán, LKC… = linh kiện cắm, do phần mềm tự đặt), cần người dùng xác nhận")
 
     board.components = comps
+    return _finish_board(board, warns, db)
+
+
+def _panel_of(layers: list[GerberLayer]):
+    """Khối lặp bước (panel) chung của các lớp, None nếu không phải panel."""
+    for L in layers:
+        sr = L.panel()
+        if sr is not None:
+            return sr
+    return None
+
+
+def replicate_for_panel(comps: list[Component], panel, W: float, H: float,
+                        warns: list[str]) -> list[Component]:
+    """PnP chỉ có 1 bảng trong panel -> nhân linh kiện ra mọi bản (ref thêm hậu tố _P2, _P3...)."""
+    import copy
+    if not comps or panel.copies <= 1:
+        return comps
+    sx = W - (panel.nx - 1) * abs(panel.dx)
+    sy = H - (panel.ny - 1) * abs(panel.dy)
+    x0 = (panel.nx - 1) * abs(panel.dx) if panel.dx < 0 else 0.0
+    y0 = (panel.ny - 1) * abs(panel.dy) if panel.dy < 0 else 0.0
+    single = all(x0 - 1 <= c.x <= x0 + sx + 1 and y0 - 1 <= c.y <= y0 + sy + 1 for c in comps)
+    if not single:
+        return comps
+    out = list(comps)
+    for k, (dx, dy) in enumerate(panel.offsets()):
+        if k == 0:
+            continue
+        for c in comps:
+            n = copy.copy(c)
+            n.ref = f"{c.ref}_P{k + 1}"
+            n.x, n.y = round(c.x + dx, 4), round(c.y + dy, 4)
+            out.append(n)
+    warns.append(f"File PnP chỉ có 1 bảng — đã nhân {len(comps)} linh kiện ra {panel.copies} bản của panel "
+                 f"(ref thêm hậu tố _P2, _P3...)")
+    return out
+
+
+def _analyze_cad(src: Path, files: list[Path], db, thickness: float, name: str) -> BoardData:
+    """Phân tích dữ liệu ODB++ / IPC-2581 (đã có sẵn tọa độ linh kiện, pad, lỗ, viền)."""
+    from .cad import load_cad
+    r = load_cad(src)
+    warns = list(r.warnings)
+    board = BoardData(name=name or r.name, thickness=r.thickness or thickness)
+    outline = r.outline
+    if not outline:
+        bb = _bbox_pts([(p.x, p.y) for p in r.pads] + [(h.x, h.y) for h in r.holes])
+        if bb:
+            outline = _rect(bb)
+            warns.append("Không có đường viền bảng mạch (profile) — dùng khung bao pad/lỗ")
+        else:
+            warns.append("Không xác định được kích thước bảng mạch")
+    ox = oy = 0.0
+    if outline:
+        bb = _bbox_pts(outline)
+        ox, oy = bb[0], bb[1]
+        board.outline = [(round(x - ox, 4), round(y - oy, 4)) for x, y in outline]
+    board.holes = [Hole(round(h.x - ox, 4), round(h.y - oy, 4), round(h.d, 4), h.plated) for h in r.holes]
+    board.pads = [Pad(round(p.x - ox, 4), round(p.y - oy, 4), round(p.w, 4), round(p.h, 4), p.side, p.shape)
+                  for p in r.pads]
+    for c in r.components:
+        _shift_comp(c, -ox, -oy)
+    comps = r.components
+    if r.panel is not None and r.panel.copies > 1:
+        warns.append(f"Dữ liệu dạng panel {r.panel.nx}×{r.panel.ny} — kích thước bảng là kích thước cả panel")
+    if not comps:
+        warns.append("File CAD không có danh sách linh kiện")
+    # BOM đi kèm (nếu có) để bổ sung giá trị / mã linh kiện
+    for p in files:
+        try:
+            if p.suffix.lower() in TABLE_EXT | {".xlsx", ".xlsm", ".xls"} and looks_like_bom(p):
+                bw: list[str] = []
+                rows = parse_bom(p, bw)
+                by_ref = {rf.upper(): row for row in rows for rf in row["refs"]}
+                for c in comps:
+                    row = by_ref.get(c.ref.upper())
+                    if row:
+                        c.value = c.value or row["value"]
+                        if row["part_number"]:
+                            c.part_number = row["part_number"]
+        except Exception:  # noqa: BLE001
+            pass
+    board.components = comps
+    return _finish_board(board, warns, db)
+
+
+def _finish_board(board: BoardData, warns: list[str], db) -> BoardData:
+    """Phần chung: tra thư viện kích thước, nhận linh kiện cắm, cảnh báo."""
+    from smtjig.library.components import ComponentLibrary, estimate_from_pads
+
+    comps = board.components
 
     # ---- kích thước linh kiện (thư viện tự học)
     lib = ComponentLibrary(db)
+    cad_dims = {id(c): (c.length, c.width, c.height, c.dims_confidence)
+                for c in comps if c.dims_source == "cad"}
     try:
         lib.apply(board)
     except Exception as e:  # noqa: BLE001
         warns.append(f"Lỗi tra thư viện linh kiện: {e}")
+    for c in comps:   # kích thước từ ODB++/IPC-2581 tin cậy hơn ước lượng theo tên gói
+        d = cad_dims.get(id(c))
+        if d and (c.dims_source in ("estimated", "unknown", "cad") or (c.dims_confidence or 0) < d[3]):
+            c.length, c.width, c.height, c.dims_confidence = d
+            c.dims_source = "cad"
     for c in comps:
         if c.package.upper().startswith("AUTO_") and c.length and c.width and c.height is None:
             L, Wd, Hh, _t, _c = estimate_from_pads(c.length, c.width)
@@ -832,7 +894,7 @@ def analyze_board(files: list[Path], db=None, thickness: float = 1.6, name: str 
     # ---- linh kiện cắm: nhận theo lỗ PTH trong footprint, dời tâm về tâm cụm lỗ
     recentered = []
     for c in comps:
-        if c.ref.startswith("?"):
+        if is_auto_ref(c.ref):
             continue
         side_pads = [p for p in board.pads if p.side == c.side]
         if not c.is_tht:

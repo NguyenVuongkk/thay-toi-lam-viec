@@ -118,7 +118,8 @@ class DashboardPage(QWidget):
 
     def _refresh(self) -> None:
         from ..planning.scheduler import order_progress
-        from ..reports.stats import order_counts_by_status, orders_overdue
+        from ..planning.risk import late_risks
+        from ..reports.stats import order_counts_by_status
         today = date.today()
         self.today_lb.setText(f"Hôm nay: {today:%d/%m/%Y}   ")
         counts = order_counts_by_status(self.db)
@@ -126,14 +127,23 @@ class DashboardPage(QWidget):
             lb.setText(str(counts.get(st, 0)))
 
         rows = O.list_orders(self.db, status=list(O.OPEN_STATUSES))
+        try:
+            risks = late_risks(self.db)
+        except Exception:  # noqa: BLE001
+            risks = []
+        risk_by_id = {x["id"]: x for x in risks}
         for r in rows:
             pr = order_progress(self.db, r["id"])
             r["progress"] = pr["percent"] if pr["jobs_total"] else None
             r["est_finish"] = pr["est_delivery"] or pr["est_finish"]
             due = parse_date(r["due_date"])
             est = parse_date(r["est_finish"]) if r["est_finish"] else None
-            r["late"] = bool(r["overdue"] or (due and est and est > due))
-            r["late_flag"] = "TRỄ HẠN" if r["overdue"] else ("Có nguy cơ" if r["late"] else "")
+            rk = risk_by_id.get(r["id"])
+            if rk and rk.get("est_delivery"):
+                r["est_finish"] = rk["est_delivery"]
+            r["late"] = bool(r["overdue"] or (due and est and est > due) or (rk and rk["level"] != "medium"))
+            r["late_flag"] = (rk["level_name"] if rk else
+                              ("TRỄ HẠN" if r["overdue"] else ("Có nguy cơ" if r["late"] else "")))
         rows.sort(key=lambda r: (not r["late"], str(r["due_date"] or "9999")))
         self.t_run.set_rows(rows)
 
@@ -147,9 +157,11 @@ class DashboardPage(QWidget):
                 it.setToolTip("Nhấp đúp để mở đơn hàng")
             self.alerts.addItem(it)
 
-        for o in orders_overdue(self.db, today):
-            add(f"⛔ Đơn {o['code']} ({o['customer_name']}) trễ hạn {o['days_late']} ngày — hạn "
-                f"{fmt_dt(o['due_date'])}, đang: {o['status_name']}", "#b91c1c", o["id"])
+        icons = {"late": ("⛔", "#b91c1c"), "high": ("⚠", "#c2410c"), "medium": ("⏳", "#a16207")}
+        for rk in risks:
+            ic, col = icons[rk["level"]]
+            add(f"{ic} Đơn {rk['code']} ({rk['customer_name']}) {rk['level_name']} — hạn {fmt_dt(rk['due_date'])}: "
+                + "; ".join(rk["reasons"]), col, rk["id"])
         try:
             from ..purchasing.service import order_material_status
             for r in rows:
@@ -174,6 +186,14 @@ class DashboardPage(QWidget):
         n_review = counts.get("design_review", 0)
         if n_review:
             add(f"✎ {n_review} đơn đang chờ khách duyệt bản vẽ", "#b45309")
+        try:
+            from ..costdata import assumed_items
+            n_ass = len(assumed_items(self.db))
+            if n_ass:
+                add(f"💲 Còn {n_ass} mục giá phôi / giờ máy / nhân công là SỐ GIẢ ĐỊNH — báo giá chưa chính xác "
+                    "(Cài đặt › Vật liệu, Máy CNC, Lịch làm việc & chi phí)", "#6d28d9")
+        except Exception:  # noqa: BLE001
+            pass
         if self.alerts.count() == 0:
             add("✓ Không có cảnh báo.", "#15803d")
 

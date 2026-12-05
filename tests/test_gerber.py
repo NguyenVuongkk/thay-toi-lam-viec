@@ -186,6 +186,55 @@ def test_collect_and_identify(sample, tmp_path):
         "demo-NPTH.drl": "drill_npth", "demo-all-pos.csv": "pnp", "demo-BOM.csv": "bom"}
 
 
+def test_collect_zip_gbk_names_and_bad_member(tmp_path):
+    """Zip tạo trên Windows tiếng Trung (tên GBK, không cờ UTF-8) + 1 mục hỏng: vẫn lấy được tên đúng."""
+    import zipfile
+    zp = tmp_path / "cn.zip"
+    g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
+    names = ("顶层.gbr", "底层丝印.gbr", "Gerber/外形.gbr")
+    raw = [n.encode("gbk") for n in names]
+    ph = [b"%c" % (65 + i) * len(r) for i, r in enumerate(raw)]       # tên giữ chỗ ASCII cùng độ dài
+    with zipfile.ZipFile(zp, "w") as z:
+        for x in ph:
+            z.writestr(x.decode(), g)
+        z.writestr("ok.GTL", g)
+    data = zp.read_bytes()
+    for r, x in zip(raw, ph):                       # ghi byte GBK thô, không cờ UTF-8 (như WinRAR bản Trung)
+        data = data.replace(x, r)
+    zp.write_bytes(data)
+    files = collect_files([zp], tmp_path / "work")
+    names = sorted(p.name for p in files)
+    assert names == sorted(["顶层.gbr", "底层丝印.gbr", "外形.gbr", "ok.GTL"])
+    # mục hỏng (CRC sai) bị bỏ qua, các file khác vẫn giải nén
+    data = bytearray(zp.read_bytes())
+    i = data.find(g.encode()) + 5
+    data[i] ^= 0xFF
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(bytes(data))
+    files = collect_files([bad], tmp_path / "work2")
+    assert len(files) == 3 and all(p.suffix != ".zip" for p in files)
+
+
+def test_pnp_bom_cjk_headers(tmp_path):
+    """Tiêu đề cột tiếng Trung (UTF-8/GBK) và Nhật (Shift-JIS), giá trị mặt 顶层/底层, 表/裏."""
+    a = tmp_path / "a.csv"
+    a.write_text("位号,中心X(mm),中心Y(mm),层,旋转角度\nC1,10,20,顶层,90\nR1,12,20,底层,0\n", encoding="utf-8")
+    b = tmp_path / "b.csv"
+    b.write_bytes("位号,中心X,中心Y,层,角度\nC1,10.0,20.0,T,90\n".encode("gbk"))
+    c = tmp_path / "c.csv"
+    c.write_bytes("部品記号,X,Y,角度,実装面\nC1,10.0,20.0,90,表\nR1,1,2,0,裏\n".encode("shift_jis"))
+    assert [(x.ref, x.x, x.y, x.rotation, x.side) for x in parse_pnp(a)] == \
+        [("C1", 10.0, 20.0, 90.0, "top"), ("R1", 12.0, 20.0, 0.0, "bottom")]
+    assert [(x.ref, x.x, x.rotation) for x in parse_pnp(b)] == [("C1", 10.0, 90.0)]
+    assert [(x.ref, x.side) for x in parse_pnp(c)] == [("C1", "top"), ("R1", "bottom")]
+    m = tmp_path / "m.csv"
+    m.write_text('序号,位号,型号,封装,数量\n1,"C1,C2",100n,0603,2\n', encoding="utf-8")
+    assert parse_bom(m) == [{"refs": ["C1", "C2"], "value": "100n", "footprint": "0603", "part_number": "", "qty": 2}]
+    w = tmp_path / "w.csv"         # cp1252 (µ) không bị đọc nhầm thành GBK
+    w.write_bytes("Designator,Comment,Footprint,Quantity\nC1,10µF,0805,1\n".encode("cp1252"))
+    assert parse_bom(w)[0]["value"] == "10µF"
+
+
 def test_identify_by_extension_and_x2(tmp_path):
     g = "%FSLAX46Y46*%%MOMM*%%ADD10C,0.1*%D10*X0Y0D03*M02*"
     names = {"board.GKO": "outline", "board.GTL": "top_copper", "board.GBP": "bottom_paste",
@@ -259,7 +308,7 @@ def test_analyze_without_pnp(sample, tmp_path):
     b = analyze_board(files)
     assert len(b.components_on("top")) == 25        # 23 cụm pad + 2 cụm lỗ THT
     assert len(b.components_on("bottom")) == 10
-    assert all(c.ref.startswith("?") for c in b.components)
+    assert all(c.ref.startswith("LK") for c in b.components)
     qfn = min(b.components, key=lambda c: math.hypot(c.x - 80, c.y - 40))
     assert qfn.package == "AUTO_5.8x5.8"
     assert any("PnP" in w for w in b.warnings)
@@ -277,3 +326,21 @@ def test_analyze_bad_files(tmp_path):
     (tmp_path / "b.drl").write_bytes(b"\x00\x00")
     b = analyze_board(list(tmp_path.iterdir()))
     assert b.warnings and not b.components
+
+
+def test_outline_from_thin_regions(tmp_path):
+    """Lớp viền xuất dạng vùng tô mảnh (nét đã đổi thành đa giác) → lấy đường tâm nét."""
+    from smtjig.gerber.board import analyze_board
+
+    def reg(x0, y0, x1, y1):
+        f = lambda v: f"{round(v * 1e5):d}"
+        return (f"G36*\nX{f(x0)}Y{f(y0)}D02*\nX{f(x1)}Y{f(y0)}D01*\nX{f(x1)}Y{f(y1)}D01*\n"
+                f"X{f(x0)}Y{f(y1)}D01*\nX{f(x0)}Y{f(y0)}D01*\nG37*\n")
+    w = 0.1
+    body = (reg(-w, -w, 80 + w, w) + reg(-w, 50 - w, 80 + w, 50 + w) +
+            reg(-w, -w, w, 50 + w) + reg(80 - w, -w, 80 + w, 50 + w))
+    (tmp_path / "outline").write_text("%FSLAX45Y45*%\n%MOMM*%\n%LPD*%\nG75*\n" + body + "M02*\n")
+    (tmp_path / "Top").write_text("%FSLAX45Y45*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX1000000Y1000000D03*\nM02*\n")
+    b = analyze_board([tmp_path / "outline", tmp_path / "Top"], thickness=1.0)
+    assert abs(b.width - 80) < 0.05 and abs(b.height - 50) < 0.05
+    assert not any("Không nhận diện" in w for w in b.warnings)

@@ -142,6 +142,13 @@ def test_production_flow(qapp, full_db, monkeypatch, tmp_path, no_popups):
     w.table.select_where(lambda r: r["id"] == j["id"])
     png = w.show_backplot()
     assert png and Path(png).exists()
+    # mô phỏng 2D/3D + kiểm tra, nhật ký chạy thử
+    monkeypatch.setattr("smtjig.ui.toolpath_view.ToolpathDialog.exec", lambda self: 0)
+    monkeypatch.setattr("smtjig.ui.toolpath_view.TrialDialog.exec", lambda self: 0)
+    sim = w.open_simulator()
+    assert sim is not None and sim.report is not None and sim.tbl.rowCount() > 0
+    assert full_db.q1("SELECT clamps FROM cam_programs WHERE id=?", (j["cam_program_id"],))["clamps"]
+    assert w.open_trial() is not None
     assert w.open_program() is not None
 
     # sao chép NC
@@ -152,8 +159,17 @@ def test_production_flow(qapp, full_db, monkeypatch, tmp_path, no_popups):
 
     # hoàn thành
     w.table.select_where(lambda r: r["id"] == j["id"])
+    monkeypatch.setattr(QInputDialog, "getDouble", staticmethod(lambda *a, **k: (1.5, True)))
     assert w.finish_selected()
-    assert full_db.q1("SELECT status FROM production_jobs WHERE id=?", (j["id"],))["status"] == "done"
+    st = full_db.q1("SELECT status, actual_minutes FROM production_jobs WHERE id=?", (j["id"],))
+    assert st["status"] == "done" and st["actual_minutes"] == 90
+    # sửa giờ thực tế việc đã xong
+    w.chk_done.setChecked(True)
+    w.table.select_where(lambda r: r["id"] == j["id"])
+    monkeypatch.setattr(QInputDialog, "getDouble", staticmethod(lambda *a, **k: (2.0, True)))
+    assert w.edit_actual_selected()
+    assert full_db.q1("SELECT actual_minutes FROM production_jobs WHERE id=?", (j["id"],))["actual_minutes"] == 120
+    w.chk_done.setChecked(False)
 
     # ưu tiên đơn
     w.table.select_where(lambda r: r["status"] != "done")
@@ -470,3 +486,80 @@ def test_settings_catalogs(qapp, db, no_popups):
     assert v["name"] == "SUS304" and v["max_temp"] is None and abs(v["fz"] - 0.02) < 1e-9
     dlg.set_value("name", "")
     assert dlg.check()
+
+
+def test_settings_real_costs_and_factors(qapp, db, no_popups, tmp_path):
+    from smtjig.ui.page_settings import SettingsPage
+    w = SettingsPage(db)
+    # sửa vật liệu -> đánh dấu số thật
+    mtab = w.materials_tab
+    assert mtab.table_view.select_where(lambda r: r["name"] == "POM")
+    assert mtab.edit({"price_per_dm3": 170000})
+    assert db.q1("SELECT verified FROM materials WHERE name='POM'")["verified"] == 1
+    # xuất / nhập bảng giá
+    p = w.export_prices(tmp_path / "gia.xlsx")
+    assert p and Path(p).exists()
+    res = w.import_prices(p)
+    assert res is not None and not res["errors"]
+    # hệ số
+    w.sp_f_mach.setValue(1.25)
+    w.sp_late_warn.setValue(3)
+    assert w.save_factors()
+    assert db.get_setting("time_factor_machining") == "1.25" and db.get_setting("late_warn_days") == "3"
+    assert w.recalibrate() == {}
+    assert "Gia công CNC" in w.lb_accuracy.text()
+    # lưu lịch -> chi phí nhân công là số thật
+    assert w.save_calendar()
+    assert db.get_setting("labor_cost_verified") == "1"
+
+
+def test_dashboard_late_risk_alerts(qapp, db, no_popups):
+    from test_orders_helpers import make_order
+    from smtjig.planning import scheduler as sch
+    from smtjig.ui.page_dashboard import DashboardPage
+    oid, _ = make_order(db, due_days=-2)
+    sch.create_jobs_for_order(db, oid)
+    w = DashboardPage(db)
+    w._refresh()
+    texts = [w.alerts.item(i).text() for i in range(w.alerts.count())]
+    assert any("ĐÃ TRỄ HẠN" in t for t in texts)
+    assert any("SỐ GIẢ ĐỊNH" in t for t in texts)
+
+
+# ============================================================================ xác nhận kích thước + hình bảng mạch
+def test_dims_dialog_board_link_and_unsure(qapp, db, tmp_path):
+    """Chọn dòng <-> tô sáng linh kiện trên hình; "Chưa chắc" -> nhớ giá trị nhưng vẫn hỏi lại."""
+    from smtjig import orders as O, workflow as W
+    from smtjig.library.components import ComponentLibrary
+    from smtjig.ui.order_dialogs import ComponentDimsDialog
+    sample = Path(__file__).resolve().parents[1] / "samples" / "demo_board.zip"
+    oid = O.create_order(db, "Khách A", "wave_pallet", 1, requested_date="2027-01-30")
+    board, _ = W.import_board_files(db, oid, [sample])
+    dlg = ComponentDimsDialog(db, oid, board)
+    # bảng -> hình
+    dlg.table.setCurrentCell(0, 0)
+    r0 = dlg.rows[0]
+    assert dlg.board_view.highlight == set(r0["refs"])
+    # hình -> bảng: nhấp vào 1 linh kiện có package khác dòng đầu
+    other = next(c for c in board.components if c.package != r0["package"])
+    hit = dlg.board_view.component_at(other.x, other.y)
+    assert hit is not None
+    dlg._component_clicked(hit.ref)
+    assert dlg.rows[dlg.table.currentRow()]["package"] == hit.package
+    assert dlg.board_view.focus_ref == hit.ref and hit.ref in dlg.board_view.highlight
+    # lưu với "Chưa chắc" cho dòng đang chọn, các dòng khác chắc chắn
+    pkg = hit.package
+    for r in dlg.rows:
+        r["unsure"].setChecked(r["package"] == pkg)
+        if r["package"] == pkg:
+            r["spins"][2].setValue(r["spins"][2].value() + 0.2)
+    dlg.save()
+    assert dlg.result() == QDialog.Accepted
+    info = ComponentLibrary(db).lookup(pkg)
+    assert info["source"] == "tentative" and info["confidence"] < 0.5
+    b2 = W.load_board(db, oid)
+    need = {c.package for c in W.components_to_confirm(b2)}
+    assert pkg in need  # package "chưa chắc" vẫn còn phải xác nhận ở lần sau
+    # thiết kế: linh kiện chưa chắc được cộng thêm chiều cao an toàn
+    _, design, _, _ = W.make_preliminary_design(db, oid)
+    assert any("Chiều cao chưa chắc" in n for n in design.notes)

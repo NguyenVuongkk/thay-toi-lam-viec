@@ -68,7 +68,7 @@ def board():
 def test_generate_each_type(board, jig_type):
     from smtjig.design.generator import generate_design
     d = generate_design(board, jig_type, "DH-2612-001", quantity=3,
-                        params={"top_plate": True} if jig_type == "assembly_jig" else None)
+                        params={"top_plate": True} if jig_type == "assembly_jig" else {"steel_cover": True})
     assert d.params["quantity"] == 3
     cnc = [p for p in d.parts if p.make == "cnc"]
     assert cnc, "phải có ít nhất 1 chi tiết CNC"
@@ -81,7 +81,15 @@ def test_generate_each_type(board, jig_type):
         assert x0 >= 0 and y0 >= 0 and x1 <= p.stock_x + 1e-6 and y1 <= p.stock_y + 1e-6
         tol = ol.buffer(0.05)
         for f in p.features:
-            assert f.kind in ("pocket", "through_cut", "profile", "hole", "counterbore", "chamfer", "slot")
+            assert f.kind in ("pocket", "through_cut", "profile", "hole", "counterbore", "chamfer", "slot",
+                              "engrave")
+            if f.kind == "engrave":
+                assert f.text or len(f.polygon) >= 3
+                continue
+            if f.role == "rail":      # bậc ray chạy dao lố ra ngoài biên, vẫn trong phôi
+                assert Polygon(f.polygon).within(Polygon([(0, 0), (p.stock_x, 0), (p.stock_x, p.stock_y),
+                                                          (0, p.stock_y)]))
+                continue
             assert tol.contains(feat_geom(f)), f"{p.part_no} {f.kind} {f.note} vượt biên"
             if f.kind in ("pocket", "counterbore", "slot", "chamfer"):
                 assert 0 < f.depth < p.thickness, f"{f.kind} {f.note} sâu {f.depth}"
@@ -92,6 +100,8 @@ def test_generate_each_type(board, jig_type):
         assert any(f.kind == "profile" for f in p.features)
     base = cnc[0]
     pins = [f for f in base.features if f.kind == "hole" and f.tolerance == "H7"]
+    if jig_type == "smt_carrier":        # carrier SMT mặc định định vị bằng hốc hạ PCB, không chốt
+        return
     assert len(pins) >= 2, "thiếu lỗ chốt định vị H7"
     # vật tư
     codes = [it.code for it in d.purchased]
@@ -106,7 +116,7 @@ def test_generate_each_type(board, jig_type):
 
 def test_wave_pallet_specifics(board):
     from smtjig.design.generator import generate_design
-    d = generate_design(board, "wave_pallet", "DH-W")
+    d = generate_design(board, "wave_pallet", "DH-W", params={"steel_cover": True})
     p = d.parts[0]
     assert p.material == "Durostone" and p.thickness == 8
     kinds = {f.kind for f in p.features}
@@ -182,5 +192,103 @@ def test_render_and_dxf(board, tmp_path, db):
         for path in paths:
             doc = ezdxf.readfile(path)
             layers = {l.dxf.name for l in doc.layers}
-            assert "OUTLINE" in layers
+            assert any(n.startswith("phoi day") for n in layers) and "khung bv" in layers
             assert len(doc.modelspace()) > 3
+
+
+@pytest.mark.parametrize("jig_type", ["wave_pallet", "reflow_carrier", "print_support"])
+def test_smt_plate_only_without_steel_cover(board, jig_type):
+    """Jig SMT không yêu cầu tấm thép: chỉ có tấm chính, vật tư mua chỉ là phôi tấm."""
+    from smtjig.design.generator import generate_design
+    d = generate_design(board, jig_type, "DH-P")
+    assert len(d.parts) == 1 and d.parts[0].make == "cnc"
+    assert {it.category for it in d.purchased} == {"raw_plate"}
+    assert not [f for f in d.parts[0].features if f.tolerance == "H7"]
+
+
+def test_engrave_min_height(board):
+    """Chữ khắc mã chi tiết: cao ≥ 4.5 mm kể cả khi tham số nhập nhỏ hơn; có G-code khắc."""
+    from smtjig.design.engrave import ENGRAVE_MIN_HEIGHT
+    from smtjig.design.generator import generate_design
+    d = generate_design(board, "reflow_carrier", "DH-E", params={"engrave_height": 2.0})
+    eng = [f for p in d.parts for f in p.features if f.kind == "engrave"]
+    assert eng and all(f.width >= ENGRAVE_MIN_HEIGHT for f in eng)
+    assert eng[0].text == d.parts[0].part_no
+
+
+def test_engrave_single_stroke():
+    """Font 1 nét: mọi ký tự của mã chi tiết đều có nét; nét là đường hở (không phải viền kín)."""
+    from smtjig.design.engrave import GLYPHS, text_size, text_strokes
+    for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-":
+        assert c == " " or GLYPHS[c], c
+    st = text_strokes("H", 0, 0, 6.0)
+    assert len(st) == 3 and all(s[0] != s[-1] for s in st)
+    w, h = text_size("DH-2612-001-01", 4.5)
+    assert h == 4.5 and w > 0
+def test_smt_carrier_customer_rules(board, tmp_path):
+    """Carrier SMT theo yêu cầu khách: kích thước jig cố định, ray mặt sau 10×2, hốc hạ PCB sâu
+    PCB−0.1, khoét thủng có gân, khắc chữ, DXF theo quy ước layer/màu."""
+    import ezdxf
+    from smtjig.design.drawing import export_design_dxf
+    from smtjig.design.generator import generate_design
+    P = {"material": "Durostone", "thickness": 5, "jig_w": 260, "jig_h": 220, "engrave_code": "IM19855",
+         "jig_name": "TEST SMT Carrier"}
+    b = BoardData.from_dict(board.to_dict())
+    b.thickness = 1.0
+    d = generate_design(b, "smt_carrier", "KTD-01", quantity=30, params=P)
+    p = d.parts[0]
+    x0, y0, x1, y1 = Polygon(p.outline).bounds
+    assert (round(x1 - x0, 3), round(y1 - y0, 3)) == (260, 220)
+    assert p.material == "Durostone" and p.thickness == 5
+    seat = [f for f in p.features if f.role == "seat"]
+    assert len(seat) == 1 and abs(seat[0].depth - 0.9) < 1e-9
+    rail = [f for f in p.features if f.role == "rail"]
+    assert rail and all(f.side == "bottom" and abs(f.depth - 3.0) < 1e-9 for f in rail)
+    assert any(f.role == "window" for f in p.features)
+    texts = [f.text for f in p.features if f.kind == "engrave" and f.text]
+    assert "260x220x5mm" in texts and "No: 001" in texts
+    assert any(t.startswith("IM19855-") for t in texts)
+    # DXF
+    paths = export_design_dxf(d, tmp_path, info={"company": "X", "designer": "Y"})
+    doc = ezdxf.readfile(paths[0])
+    col = {l.dxf.name: l.dxf.color for l in doc.layers}
+    assert col["phoi day 5"] == 1 and col["F0.9"] == 7 and col["B3.0"] == 32 and col["THR"] == 6
+    assert col["98"] == 8 and col["DIM"] == 5 and col["cnc khac chu"] == 11
+    assert 2 not in col.values()
+    # hình 1:1: biên jig trong DXF đúng 260×220
+    ol = [e for e in doc.modelspace().query('LWPOLYLINE[layer=="phoi day 5"]')
+          if e.closed and len(e) > 4][0]
+    from ezdxf import bbox as _bb
+    bb = _bb.extents([ol])
+    assert round(bb.size.x, 2) == 260 and round(bb.size.y, 2) == 220
+
+
+def test_to_bulges_rounded_rect():
+    from smtjig.design.dxf_drawing import to_bulges
+    from shapely.geometry import box
+    g = box(0, 0, 50, 30).buffer(-3).buffer(3, quad_segs=8)
+    v = to_bulges(list(g.exterior.coords))
+    assert len(v) == 8 and sum(1 for _, _, b in v if abs(b) > 0.1) == 4
+
+
+def test_smt_carrier_margin_warning_and_a4(board, tmp_path):
+    import ezdxf
+    from smtjig.design.drawing import export_design_dxf
+    from smtjig.design.generator import generate_design
+    b = BoardData.from_dict(board.to_dict())
+    w, h = b.width, b.height
+    d = generate_design(b, "smt_carrier", "KTD-02", params={"jig_w": max(w, h) + 30, "jig_h": min(w, h) + 30})
+    assert any("tối thiểu" in n and "lề" in n for n in d.notes)      # lề 15 < 25 mm
+    d2 = generate_design(b, "smt_carrier", "KTD-03")                   # tự tính: lề ≥ 25
+    p = d2.parts[0]
+    assert d2.params["jig_w"] >= max(w, h) + 50 - 1e-6 and d2.params["jig_h"] >= min(w, h) + 50 - 1e-6
+    path = export_design_dxf(d2, tmp_path)[0]
+    doc = ezdxf.readfile(path)
+    fr = [e for e in doc.modelspace().query('LWPOLYLINE[layer=="khung bv"]')][0]
+    xs = [q[0] for q in fr.get_points()]
+    ys = [q[1] for q in fr.get_points()]
+    k = (max(xs) - min(xs)) / 297
+    assert abs((max(ys) - min(ys)) / 210 - k) < 1e-6          # khung đúng tỉ lệ A4 ngang
+    # chữ kích thước khi in A4 ≥ 3 mm
+    assert doc.dimstyles.get("SMTJIG").dxf.dimtxt / k >= 3.0 - 1e-6
+    assert p.thickness == 5

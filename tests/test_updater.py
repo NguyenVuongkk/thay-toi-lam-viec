@@ -52,6 +52,15 @@ def test_github_source(monkeypatch):
     info = U.check_for_update("github:x/y")
     assert calls == ["https://api.github.com/repos/x/y/releases/latest"]
     assert info.version == "99.0.0" and info.url == "https://e/s.exe" and info.page.endswith("v99")
+    # bản build tự động: tag build-YYYYMMDD-N -> phiên bản lấy từ tên bộ cài, không từ tag
+    payload.update(tag_name="build-20261205-42", assets=[
+        {"name": "SMTJigManager-windows.zip", "browser_download_url": "https://e/w.zip"},
+        {"name": "SMTJigManager-Setup-0.2.0.exe", "browser_download_url": "https://e/s020.exe"}])
+    info = U.fetch_latest("github:x/y")
+    assert info.version == "0.2.0" and info.url == "https://e/s020.exe"
+    assert U.check_for_update("github:x/y", current="0.2.0") is None
+    payload.update(assets=[])                                        # bản cũ chưa có bộ cài
+    assert U.fetch_latest("github:x/y").version == "0" and U.check_for_update("github:x/y") is None
 
 
 def test_settings_daily_and_skip(db):

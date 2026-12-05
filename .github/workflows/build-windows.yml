@@ -1,10 +1,24 @@
 name: Build Windows EXE
+# Tự build mỗi khi main được cập nhật (bỏ qua thay đổi chỉ ở file .md), hoặc bấm tay / đẩy tag v*.
+# Test (kể cả giao diện, trên Linux) + mở thử exe đạt -> zip + bộ cài -> đăng lên GitHub Releases:
+#   https://github.com/<chủ repo>/<repo>/releases/latest/download/SMTJigManager-windows.zip
+# Phần mềm tự kiểm tra bản cập nhật qua Releases (đọc phiên bản trong tên file SMTJigManager-Setup-<ver>.exe).
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+
+permissions:
+  contents: write          # cần để tạo Release
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # Test day du (ca test giao dien) tren may chu Linux: can cai thu vien do hoa cho Qt
+  # Test đầy đủ (gồm test giao diện) trên máy chủ Linux: cần cài thư viện đồ họa cho Qt
   test-linux:
     runs-on: ubuntu-latest
     steps:
@@ -24,8 +38,6 @@ jobs:
   build:
     needs: test-linux
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,28 +62,58 @@ jobs:
           $p = Start-Process dist\SMTJigManager\SMTJigManager.exe -ArgumentList '--selftest','selftest.txt' -Wait -PassThru
           Get-Content selftest.txt
           if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Nen zip
+        shell: pwsh
+        run: |
+          7z a -tzip -mx=9 SMTJigManager-windows.zip .\dist\SMTJigManager | Select-Object -Last 3
+          "{0:N1} MB" -f ((Get-Item SMTJigManager-windows.zip).Length / 1MB)
+
       - name: Dong goi bo cai (Inno Setup)
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" installer\SMTJigManager.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python installer/make_latest_json.py "${{ steps.ver.outputs.version }}" dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SMTJigManager-windows
-          path: dist/SMTJigManager
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SMTJigManager-Setup
-          path: |
-            dist/SMTJigManager-Setup-*.exe
-            dist/latest.json
-      - name: Tao ban phat hanh (khi day tag v*)
-        if: github.ref_type == 'tag'
+
+      - name: Dang len Releases
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
         run: |
-          gh release create "${{ github.ref_name }}" "dist/SMTJigManager-Setup-${{ steps.ver.outputs.version }}.exe" dist/latest.json --title "SMT Jig Manager ${{ steps.ver.outputs.version }}" --generate-notes
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          $ver = "${{ steps.ver.outputs.version }}"
+          $msg = (git log -1 --format=%s)
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $tag = "${{ github.ref_name }}"; $title = "Ban $tag"
+          } else {
+            $tag = "build-" + (Get-Date -Format "yyyyMMdd") + "-${{ github.run_number }}"
+            $title = "Ban tu dong $ver " + (Get-Date -Format "dd/MM/yyyy") + " #${{ github.run_number }} ($sha)"
+          }
+          $notes = "Phien ban $ver - build tu commit $sha`: $msg`n`nCai moi: SMTJigManager-Setup-$ver.exe`nHoac: SMTJigManager-windows.zip -> giai nen -> chay SMTJigManager.exe"
+          gh release create $tag SMTJigManager-windows.zip "dist/SMTJigManager-Setup-$ver.exe" dist/latest.json --target "${{ github.sha }}" --title $title --notes $notes --latest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Xoa ban tu dong cu (giu 10 ban moi nhat)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $old = gh release list --limit 100 --json tagName,createdAt | ConvertFrom-Json |
+                 Where-Object { $_.tagName -like "build-*" } | Sort-Object createdAt -Descending | Select-Object -Skip 10
+          foreach ($r in $old) { gh release delete $r.tagName --yes --cleanup-tag }
+
+      - name: Luu artifact (du phong, 7 ngay)
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SMTJigManager-windows
+          path: |
+            SMTJigManager-windows.zip
+            dist/SMTJigManager-Setup-*.exe
+            dist/latest.json
+          retention-days: 7

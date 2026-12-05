@@ -60,17 +60,23 @@ def _read(src: str, timeout: float) -> bytes:
     return p.read_bytes()
 
 
+SETUP_RE = re.compile(r"SMTJigManager-Setup-v?(\d+(?:\.\d+)*)\.exe$", re.I)
+
+
 def _from_github(repo: str, timeout: float) -> UpdateInfo:
+    """Bản phát hành mới nhất. Phiên bản lấy từ tên file SMTJigManager-Setup-<ver>.exe (bản build tự động
+    có tag build-YYYYMMDD-N, không phải số phiên bản); chỉ khi không có file đó mới dùng tag v<ver>."""
     data = json.loads(_read(f"https://api.github.com/repos/{repo}/releases/latest", timeout))
-    url = ""
+    url, version = "", ""
     for a in data.get("assets") or []:
-        name = str(a.get("name", ""))
-        if name.lower().endswith(".exe"):
-            url = a.get("browser_download_url", "")
-            if "setup" in name.lower():
-                break
-    return UpdateInfo(version=str(data.get("tag_name") or data.get("name") or "0").lstrip("vV"),
-                      url=url, notes=str(data.get("body") or "").strip(),
+        m = SETUP_RE.search(str(a.get("name", "")))
+        if m:
+            url, version = a.get("browser_download_url", ""), m.group(1)
+            break
+    if not version:
+        tag = str(data.get("tag_name") or "")
+        version = tag.lstrip("vV") if re.match(r"^[vV]?\d+(\.\d+)*$", tag) else "0"
+    return UpdateInfo(version=version, url=url, notes=str(data.get("body") or "").strip(),
                       page=str(data.get("html_url") or ""))
 
 

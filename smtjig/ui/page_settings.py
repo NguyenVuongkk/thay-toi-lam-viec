@@ -1,4 +1,5 @@
-"""Trang Cài đặt: thông tin công ty, lịch làm việc & chi phí, máy CNC, dao cụ, vật liệu.
+"""Trang Cài đặt: thông tin công ty, lịch làm việc & chi phí, bản vẽ & kiểm tra thiết kế, máy CNC, dao cụ,
+vật liệu.
 
 Ngoài ra module này cung cấp `RecordDialog` — hộp thoại nhập/sửa một bản ghi dựng từ danh sách
 trường (dùng lại ở trang Mua hàng cho vật tư và nhà cung cấp).
@@ -322,6 +323,7 @@ class SettingsPage(QWidget):
         lay.addWidget(self.tabs, 1)
         self.tabs.addTab(self._build_company(), "Công ty")
         self.tabs.addTab(self._build_calendar(), "Lịch làm việc && chi phí")
+        self.tabs.addTab(self._build_drawing(), "Bản vẽ && kiểm tra thiết kế")
 
         self.machines_tab = CrudTab(
             db, "machines",
@@ -465,6 +467,125 @@ class SettingsPage(QWidget):
         for key, e in self.company_edits.items():
             self.db.set_setting(key, e.text().strip())
         info_box(self, "Đã lưu", "Đã lưu thông tin công ty.")
+        return True
+
+    # ------------------------------------------------------------------ tab Bản vẽ & DFM
+    DFM_SPINS = [  # key, nhãn, min, max, số lẻ, bước, đơn vị
+        ("dfm_min_wall", "Thành tối thiểu giữa 2 hốc", 0.1, 20, 2, 0.1, " mm"),
+        ("dfm_min_floor", "Đáy hốc còn lại tối thiểu", 0.1, 20, 2, 0.1, " mm"),
+        ("dfm_min_edge", "Hốc né / lỗ cách mép ngoài tối thiểu", 0.0, 50, 2, 0.5, " mm"),
+        ("dfm_pin_clear_min", "Khe hở chốt – lỗ PCB nhỏ nhất", 0.0, 1, 3, 0.01, " mm"),
+        ("dfm_pin_clear_max", "Khe hở chốt – lỗ PCB lớn nhất", 0.0, 1, 3, 0.01, " mm"),
+        ("dfm_pin_engage_factor", "Chiều dài ép chốt ≥ hệ số × Ø", 0.5, 5, 2, 0.1, " ×Ø"),
+        ("dfm_pin_edge_factor", "Vách lỗ chốt/bạc tới mép ≥ hệ số × Ø", 0.0, 5, 2, 0.1, " ×Ø"),
+    ]
+    PAPERS = [("auto", "Tự chọn theo kích thước chi tiết"), ("A4", "A4 ngang"), ("A3", "A3 ngang"),
+              ("A2", "A2 ngang"), ("A1", "A1 ngang"), ("A0", "A0 ngang")]
+
+    def _build_drawing(self) -> QWidget:
+        outer = QWidget()
+        olay = QVBoxLayout(outer)
+        olay.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        box = QGroupBox("Khung bản vẽ & khung tên (theo mẫu công ty)")
+        form = QFormLayout(box)
+        form.setLabelAlignment(Qt.AlignRight)
+        self.dr_designer = QLineEdit()
+        self.dr_designer.setMinimumWidth(300)
+        form.addRow("Người thiết kế (ô Design):", self.dr_designer)
+        self.dr_paper = QComboBox()
+        for k, label in self.PAPERS:
+            self.dr_paper.addItem(label, k)
+        form.addRow("Khổ giấy DXF:", self.dr_paper)
+        self.dr_frame = QCheckBox("Vẽ khung + khung tên trong file DXF chi tiết (layer KHUNG)")
+        form.addRow("", self.dr_frame)
+        hb = QHBoxLayout()
+        self.dr_tpl = QLineEdit()
+        self.dr_tpl.setPlaceholderText("Để trống = mẫu KANGTAIDA có sẵn")
+        hb.addWidget(self.dr_tpl, 1)
+        hb.addWidget(_btn("Chọn file…", self._pick_template))
+        form.addRow("File mẫu khung (DXF):", hb)
+        self.dr_surface = QLineEdit()
+        self.dr_surface.setPlaceholderText("VD: Nhôm=Anode đen;POM=Không;Durostone=Không")
+        form.addRow("Xử lý bề mặt theo vật liệu:", self.dr_surface)
+        form.addRow("", QLabel("<i>Ô tự điền: vật liệu, xử lý bề mặt, số lượng, ngày, mã bản vẽ (= mã chi tiết), "
+                               "mã hạng mục (= mã đơn). Phần cố định lấy nguyên từ file mẫu.</i>"))
+        lay.addWidget(box)
+
+        box2 = QGroupBox("Kiểm tra quy tắc thiết kế (DFM)")
+        f2 = QFormLayout(box2)
+        f2.setLabelAlignment(Qt.AlignRight)
+        self.dfm_enabled = QCheckBox("Tự kiểm tra khi tạo thiết kế sơ bộ")
+        f2.addRow("", self.dfm_enabled)
+        self.dfm_spins: dict[str, QDoubleSpinBox] = {}
+        for key, label, lo, hi, dec, step, suf in self.DFM_SPINS:
+            sp = self._dspin(lo, hi, dec, step, suf)
+            self.dfm_spins[key] = sp
+            f2.addRow(label + ":", sp)
+        self.dfm_tol = QLineEdit()
+        self.dfm_tol.setMaximumWidth(80)
+        f2.addRow("Cấp dung sai lỗ chốt bắt buộc:", self.dfm_tol)
+        f2.addRow("", QLabel("<i>Dưới 50% ngưỡng → LỖI, còn lại → CẢNH BÁO. Kết quả xem ở tab "
+                             "“Kiểm tra thiết kế” của đơn hàng và in trên bản vẽ sơ bộ.</i>"))
+        lay.addWidget(box2)
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        bar.addWidget(_btn("Lưu cài đặt bản vẽ", self.save_drawing, True))
+        lay.addLayout(bar)
+        lay.addStretch(1)
+        scroll.setWidget(w)
+        olay.addWidget(scroll)
+        self._load_drawing()
+        return outer
+
+    def _pick_template(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "Chọn file mẫu khung bản vẽ", "", "DXF (*.dxf)")
+        if path:
+            self.dr_tpl.setText(path)
+
+    def _load_drawing(self) -> None:
+        g = self.db.get_setting
+        self.dr_designer.setText(g("drawing_designer", ""))
+        i = self.dr_paper.findData(g("drawing_paper", "auto"))
+        self.dr_paper.setCurrentIndex(max(0, i))
+        self.dr_frame.setChecked(g("drawing_frame_dxf", "1") not in ("0", "false"))
+        self.dr_tpl.setText(g("drawing_template_path", ""))
+        self.dr_surface.setText(g("surface_treatment_map", ""))
+        self.dfm_enabled.setChecked(g("dfm_enabled", "1") not in ("0", "false"))
+        for key, *_ in self.DFM_SPINS:
+            self.dfm_spins[key].setValue(self._f(key, 0.0))
+        self.dfm_tol.setText(g("dfm_pin_tolerance", "H7"))
+
+    def save_drawing(self) -> bool:
+        from pathlib import Path
+        tpl = self.dr_tpl.text().strip()
+        if tpl:
+            try:
+                from ..design.titleblock import load_template
+                load_template(Path(tpl))
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "File mẫu không dùng được", f"Không đọc được khung tên từ file:\n{e}")
+                return False
+        lo, hi = self.dfm_spins["dfm_pin_clear_min"].value(), self.dfm_spins["dfm_pin_clear_max"].value()
+        if lo > hi:
+            QMessageBox.warning(self, "Dữ liệu chưa hợp lệ", "Khe hở chốt nhỏ nhất lớn hơn khe hở lớn nhất.")
+            return False
+        s = self.db.set_setting
+        s("drawing_designer", self.dr_designer.text().strip())
+        s("drawing_paper", self.dr_paper.currentData())
+        s("drawing_frame_dxf", "1" if self.dr_frame.isChecked() else "0")
+        s("drawing_template_path", tpl)
+        s("surface_treatment_map", self.dr_surface.text().strip())
+        s("dfm_enabled", "1" if self.dfm_enabled.isChecked() else "0")
+        for key, *_ in self.DFM_SPINS:
+            s(key, f"{self.dfm_spins[key].value():g}")
+        s("dfm_pin_tolerance", self.dfm_tol.text().strip().upper())
+        info_box(self, "Đã lưu", "Đã lưu cài đặt bản vẽ và kiểm tra thiết kế.")
         return True
 
     # ------------------------------------------------------------------ tab Lịch làm việc
@@ -1000,6 +1121,7 @@ class SettingsPage(QWidget):
         for key, e in self.company_edits.items():
             e.setText(self.db.get_setting(key, ""))
         self._load_calendar()
+        self._load_drawing()
         self.machines_tab.refresh()
         self.tools_tab.refresh()
         self.materials_tab.refresh()

@@ -410,6 +410,12 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "calibrate_window": "30",           # lấy N việc gần nhất
     "late_warn_days": "2",              # cảnh báo khi dự kiến giao sát hạn <= N ngày làm việc
     "labor_cost_verified": "0",
+    # --- bản vẽ (khung tên theo mẫu công ty)
+    "drawing_designer": "Nguyễn Vương",
+    "drawing_paper": "auto",            # auto / A4 / A3 / A2 / A1 / A0
+    "drawing_frame_dxf": "1",           # 1 = DXF có khung tên
+    "drawing_template_path": "",        # trống = mẫu có sẵn resources/templates/khung_ban_ve_mau.dxf
+    "surface_treatment_map": "",        # ví dụ: Nhôm=Anode đen;POM=Không
 }
 
 # Cột thêm sau (CSDL cũ được bổ sung khi mở) : bảng -> [(cột, kiểu)]
@@ -428,6 +434,9 @@ MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "materials": [("verified", "INTEGER DEFAULT 0")],       # 1 = giá/thông số cắt đã nhập số thật
     "production_jobs": [("actual_minutes", "REAL")],        # giờ máy thực tế (phút) cho cả việc
 }
+# ngưỡng kiểm tra quy tắc thiết kế (dfm_*)
+from .design.dfm import DFM_DEFAULTS as _DFM  # noqa: E402
+DEFAULT_SETTINGS.update(_DFM)
 
 
 class Database:

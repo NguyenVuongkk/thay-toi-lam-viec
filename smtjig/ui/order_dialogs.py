@@ -968,7 +968,12 @@ class OrderDialog(QDialog, TaskRunner):
         self.b_pdf.clicked.connect(lambda: _open((self._shown_design or {}).get("drawing_pdf"), self))
         self.b_ddir = _btn("Mở thư mục bản vẽ")
         self.b_ddir.clicked.connect(lambda: _open(O.order_dir(self.db, self.order_id) / "design", self))
+        self.b_step = _btn("Xuất 3D STEP")
+        self.b_step.setToolTip("Xuất mô hình 3D từng chi tiết + bản lắp ráp với bảng mạch (kiểm tra va chạm) "
+                               "để mở trong SolidWorks/Inventor/NX/FreeCAD")
+        self.b_step.clicked.connect(self.export_step)
         hb.addWidget(self.b_pdf)
+        hb.addWidget(self.b_step)
         hb.addWidget(self.b_ddir)
         tv.addLayout(hb)
         self.d_view = ImageViewer(empty_text="Chưa có bản vẽ — bấm “Tạo thiết kế sơ bộ”")
@@ -986,6 +991,10 @@ class OrderDialog(QDialog, TaskRunner):
         sub.addTab(self.t_parts, "Chi tiết jig")
         sub.addTab(self.t_purch, "Vật tư mua")
         sub.addTab(self.d_notes, "Ghi chú && cảnh báo thiết kế")
+        self.t_dfm = make_table([("severity", "Mức"), ("part_no", "Chi tiết"), ("rule_name", "Quy tắc"),
+                                ("message", "Nội dung"), ("value", "Thực tế", lambda v: f"{float(v):g}"),
+                                ("limit", "Ngưỡng", lambda v: f"{float(v):g}")])
+        sub.addTab(self.t_dfm, "Kiểm tra thiết kế")
         self.d_subtabs = sub
         right.addWidget(sub)
         right.setSizes([600, 220])
@@ -1073,8 +1082,11 @@ class OrderDialog(QDialog, TaskRunner):
             self.t_parts.set_rows([])
             self.t_purch.set_rows([])
             self.d_notes.clear()
+            self.t_dfm.set_rows([])
             self.b_pdf.setEnabled(False)
+            self.b_step.setEnabled(False)
             return
+        self.b_step.setEnabled(True)
         self.b_pdf.setEnabled(bool(row.get("drawing_pdf")))
         des = JigDesign.from_json(row["design_json"])
         self.d_title.setText(f"Bản vẽ sơ bộ — phiên bản {row['version']}"
@@ -1088,10 +1100,53 @@ class OrderDialog(QDialog, TaskRunner):
         self.d_notes.clear()
         for n in des.notes:
             it = QListWidgetItem(n)
-            if "CẢNH BÁO" in n.upper():
+            if "CẢNH BÁO" in n.upper() or n.startswith("LỖI"):
                 it.setBackground(QColor("#fee2e2"))
                 it.setForeground(QColor("#991b1b"))
             self.d_notes.addItem(it)
+        self._show_dfm(des)
+
+    def _show_dfm(self, des: JigDesign) -> None:
+        """Chạy lại kiểm tra quy tắc thiết kế với ngưỡng hiện tại trong Cài đặt."""
+        from ..design.dfm import RULE_NAMES, check_design
+        try:
+            issues = check_design(des, self.db, des.params)
+        except Exception as e:  # noqa: BLE001
+            self.t_dfm.set_rows([{"severity": "LỖI", "part_no": "", "rule_name": "", "message": str(e),
+                                  "value": 0, "limit": 0}])
+            return
+        rows = [{**i.__dict__, "rule_name": RULE_NAMES.get(i.rule, i.rule)} for i in issues]
+        if not rows:
+            rows = [{"severity": "ĐẠT", "part_no": "", "rule_name": "Tất cả quy tắc",
+                     "message": "Không phát hiện thành mỏng, đáy mỏng, hốc sát mép hay lỗi lỗ chốt.",
+                     "value": 0, "limit": 0}]
+        self.t_dfm.set_rows(rows)
+        n = len(issues)
+        self.d_subtabs.setTabText(self.d_subtabs.indexOf(self.t_dfm),
+                                  f"Kiểm tra thiết kế ({n})" if n else "Kiểm tra thiết kế ✓")
+
+    def export_step(self) -> None:
+        row = self._shown_design
+        if not row:
+            return
+        des = JigDesign.from_json(row["design_json"])
+        oid = self.order_id
+        self.run_task("Đang dựng mô hình 3D và xuất STEP...", lambda d: W.export_step(d, oid, des),
+                      self._step_done)
+
+    def _step_done(self, res) -> None:
+        files = len(res.part_files) + (1 if res.assembly_file else 0)
+        msg = f"Đã xuất {files} file STEP vào thư mục:<br>{O.order_dir(self.db, self.order_id) / 'step'}"
+        if res.assembly_file:
+            msg += f"<br><br>Bản lắp ráp: <b>{res.assembly_file.name}</b> (jig + bảng mạch + thân linh kiện)."
+        if res.collisions:
+            msg += "<br><br><b style='color:#b91c1c'>Phát hiện va chạm:</b><br>" + "<br>".join(res.collisions[:15])
+        else:
+            msg += "<br><br>Không phát hiện va chạm giữa linh kiện và jig."
+        if res.notes:
+            msg += "<br>" + "<br>".join(res.notes)
+        from .common import info_box
+        info_box(self, "Xuất STEP 3D", msg)
 
     # ------------------------------------------------------------------ tab Báo giá
     def _build_quote(self) -> QWidget:

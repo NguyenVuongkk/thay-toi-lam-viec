@@ -28,6 +28,7 @@ from .rules import fmt  # noqa: E402
 __all__ = ["render_preview", "export_part_dxf", "export_design_dxf"]
 
 A3 = (16.535, 11.693)   # inch, ngang
+A3_MM = (420.0, 297.0)
 INK = "#1f2a36"
 GRID = "#c9d1da"
 BOARD_C = "#1d8a4a"
@@ -58,7 +59,21 @@ def _setup_font() -> None:
                 break
             except Exception:  # noqa: BLE001
                 pass
-    plt.rcParams.update({"font.family": family, "font.sans-serif": [family, "DejaVu Sans"],
+    fams = [family]
+    # font chữ Hán cho nhãn song ngữ trong khung tên (matplotlib tự chuyển font khi thiếu glyph)
+    for path in (Path("C:/Windows/Fonts/simsun.ttc"), Path("C:/Windows/Fonts/msyh.ttc"),
+                 Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+                 Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")):
+        if path.exists():
+            try:
+                font_manager.fontManager.addfont(str(path))
+                fams.append(font_manager.FontProperties(fname=str(path)).get_name())
+                break
+            except Exception:  # noqa: BLE001
+                pass
+    if "DejaVu Sans" not in fams:
+        fams.insert(1, "DejaVu Sans")
+    plt.rcParams.update({"font.family": fams, "font.sans-serif": fams,
                          "pdf.fonttype": 42, "axes.unicode_minus": False})
     _FONT_READY = True
 
@@ -300,33 +315,63 @@ def _section(ax, part: JigPart, y_cut: float):
                  color=INK)
 
 
-def _title_block(fig, rect, rows: list[tuple[str, str]], company: str, page: str):
+def _title_block(fig, rect, rows: list[tuple[str, str]], company: str | None, page: str):
+    """Bảng thông tin. company=None → không có dòng tên công ty (đã có khung tên mẫu bên dưới)."""
     ax = fig.add_axes(rect)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
     ax.add_patch(Rectangle((0, 0), 1, 1, fill=False, ec=INK, lw=1.4))
-    nh = len(rows) + 2
+    top = 1 if company is None else 0
+    nh = len(rows) + 1 + (1 - top)
     h = 1 / nh
-    ax.add_patch(Rectangle((0, 1 - h), 1, h, fc="#1f2a36", ec=INK, lw=1.0))
-    ax.text(0.5, 1 - h / 2, company, ha="center", va="center", fontsize=10, color="white", weight="bold")
-    ax.add_patch(Rectangle((0, 1 - 2 * h), 1, h, fc="#fdecea", ec=INK, lw=0.8))
-    ax.text(0.5, 1 - 1.5 * h, "BẢN VẼ SƠ BỘ – CHỜ DUYỆT", ha="center", va="center", fontsize=10.5,
+    if company is not None:
+        ax.add_patch(Rectangle((0, 1 - h), 1, h, fc="#1f2a36", ec=INK, lw=1.0))
+        ax.text(0.5, 1 - h / 2, company, ha="center", va="center", fontsize=10, color="white", weight="bold")
+    hs = 1 - (1 - top) * h          # mép trên dòng "sơ bộ"
+    ax.add_patch(Rectangle((0, hs - h), 1, h, fc="#fdecea", ec=INK, lw=0.8))
+    ax.text(0.5, hs - h / 2, "BẢN VẼ SƠ BỘ – CHỜ DUYỆT", ha="center", va="center", fontsize=10.5,
             color=WARN_C, weight="bold")
     for i, (k, v) in enumerate(rows):
-        y = 1 - (i + 2.5) * h
+        y = hs - (i + 1.5) * h
         ax.plot([0, 1], [y - h / 2, y - h / 2], color=INK, lw=0.5)
         ax.text(0.02, y, k, ha="left", va="center", fontsize=7.5, color="#55606b")
         ax.text(0.34, y, v, ha="left", va="center", fontsize=8.5, color=INK, weight="bold")
-    ax.plot([0.32, 0.32], [0, 1 - 2 * h], color=INK, lw=0.5)
+    ax.plot([0.32, 0.32], [0, hs - h], color=INK, lw=0.5)
     ax.text(0.98, 0.5 * h, page, ha="right", va="center", fontsize=7.5, color=INK)
 
 
 def _frame(fig):
+    """Viền trong cách mép giấy 10 mm + vạch chia vùng (giống khung mẫu công ty)."""
     ax = fig.add_axes([0, 0, 1, 1], zorder=-10)
     ax.axis("off")
-    ax.add_patch(Rectangle((0.012, 0.016), 0.976, 0.968, fill=False, ec=INK, lw=1.6, transform=ax.transAxes))
+    W, H = A3_MM
+    b = 10.0
+    ax.add_patch(Rectangle((b / W, b / H), 1 - 2 * b / W, 1 - 2 * b / H, fill=False, ec=INK, lw=1.6,
+                           transform=ax.transAxes))
+    nx, ny = max(2, round(W / 100)), max(2, round(H / 100))
+    for i in range(1, nx):
+        ax.plot([i / nx] * 2, [0, b / H], color=INK, lw=0.6, transform=ax.transAxes)
+        ax.plot([i / nx] * 2, [1 - b / H, 1], color=INK, lw=0.6, transform=ax.transAxes)
+    for j in range(1, ny):
+        ax.plot([0, b / W], [j / ny] * 2, color=INK, lw=0.6, transform=ax.transAxes)
+        ax.plot([1 - b / W, 1], [j / ny] * 2, color=INK, lw=0.6, transform=ax.transAxes)
     return ax
+
+
+def _info_and_title(fig, x0: float, x1: float, top: float, rows, company, page, design, part, db):
+    """Khung tên mẫu công ty ở góc dưới-phải + bảng thông tin sơ bộ phía trên.
+    Không đọc được mẫu → quay về bảng thông tin cũ (có tên công ty)."""
+    y0 = 0.04
+    try:
+        from .titleblock import draw_title_block_mpl, load_template, template_path, title_values
+        tpl = load_template(template_path(db))
+        scale = min(1.0, (x1 - x0) * A3_MM[0] / tpl.width)
+        _, h_f = draw_title_block_mpl(fig, title_values(design, part, db), tpl, x1, y0, A3_MM, scale)
+        fig.text(x1, y0 - 0.008, page, ha="right", va="top", fontsize=7, color=INK)
+        _title_block(fig, [x0, y0 + h_f + 0.01, x1 - x0, top - (y0 + h_f + 0.01)], rows, None, "")
+    except Exception:  # noqa: BLE001
+        _title_block(fig, [x0, y0, x1 - x0, top - y0], rows, company, page)
 
 
 def _wrap_notes(notes: list[str], width: int) -> list[tuple[str, bool]]:
@@ -354,7 +399,7 @@ def _company(db) -> str:
 
 
 # ================================================================ trang
-def _overview_page(design: JigDesign, board, company, n_pages):
+def _overview_page(design: JigDesign, board, company, n_pages, db=None):
     fig = plt.figure(figsize=A3)
     _frame(fig)
     jt = JIG_TYPES.get(design.jig_type, design.jig_type)
@@ -426,18 +471,18 @@ def _overview_page(design: JigDesign, board, company, n_pages):
     if len(lines) > max_lines:
         axn.text(0, yy, f"… ({len(lines) - max_lines} dòng nữa)", fontsize=7, color="#55606b", va="top")
 
-    _title_block(fig, [0.67, 0.04, 0.31, 0.28], [
+    _info_and_title(fig, 0.67, 0.98, 0.32, [
         ("Mã đơn", design.order_code),
         ("Loại jig", jt),
         ("Bảng mạch", design.board_name or "—"),
         ("Số bộ", str(qty)),
         ("Chi tiết / vật tư", f"{len(design.parts)} chi tiết · {len(design.purchased)} vật tư mua"),
         ("Ngày", date.today().strftime("%d/%m/%Y")),
-    ], company, f"Trang 1/{n_pages}")
+    ], company, f"Trang 1/{n_pages}", design, None, db)
     return fig
 
 
-def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
+def _part_page(design: JigDesign, part: JigPart, board, company, page: str, db=None):
     fig = plt.figure(figsize=A3)
     _frame(fig)
     fig.text(0.03, 0.958, f"{part.part_no} — {part.name.upper()}", fontsize=15, weight="bold", color=INK,
@@ -519,7 +564,7 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
             axl.text(0, y, ln, fontsize=7.5, color=INK, va="top")
             y -= 0.035
     qty = int(design.params.get("quantity", 1))
-    _title_block(fig, [0.68, 0.04, 0.30, 0.33], [
+    _info_and_title(fig, 0.68, 0.98, 0.37, [
         ("Mã đơn", design.order_code),
         ("Mã chi tiết", part.part_no),
         ("Tên chi tiết", part.name),
@@ -527,7 +572,7 @@ def _part_page(design: JigDesign, part: JigPart, board, company, page: str):
         ("Chiều dày", f"{fmt(part.thickness)} mm"),
         ("Số lượng", f"{part.qty}/bộ × {qty} bộ = {part.qty * qty}"),
         ("Ngày", date.today().strftime("%d/%m/%Y")),
-    ], company, page)
+    ], company, page, design, part, db)
     return fig
 
 
@@ -545,7 +590,7 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
     cnc = [p for p in design.parts if p.make == "cnc"]
     n_pages = 1 + len(cnc)
     with PdfPages(str(out_pdf)) as pdf:
-        fig = _overview_page(design, board, company, n_pages)
+        fig = _overview_page(design, board, company, n_pages, db)
         pdf.savefig(fig)
         if out_png is not None:
             out_png = Path(out_png)
@@ -553,7 +598,7 @@ def render_preview(design: JigDesign, board: BoardData | None, out_pdf: Path, ou
             fig.savefig(str(out_png), dpi=110)
         plt.close(fig)
         for i, p in enumerate(cnc, 2):
-            fig = _part_page(design, p, board, company, f"Trang {i}/{n_pages}")
+            fig = _part_page(design, p, board, company, f"Trang {i}/{n_pages}", db)
             pdf.savefig(fig)
             plt.close(fig)
         info = pdf.infodict()
@@ -571,11 +616,15 @@ def _layer(doc, name: str, color: int | None = None) -> str:
     return name
 
 
-def export_part_dxf(part: JigPart, path: Path) -> Path:
+def export_part_dxf(part: JigPart, path: Path, design: JigDesign | None = None, db=None,
+                    paper: str | None = None, frame: bool | None = None) -> Path:
     """Xuất 1 chi tiết ra DXF R2010, mỗi loại nguyên công 1 layer; độ sâu ghi bằng text.
 
-    Layer: OUTLINE, POCKET_<sâu>, THROUGH, HOLE, CBORE, CHAMFER, SLOT, TEXT.
+    Layer: OUTLINE, POCKET_<sâu>, THROUGH, HOLE, CBORE, CHAMFER, SLOT, TEXT, KHUNG (khung tên).
     Feature mặt dưới (trừ CHAMFER) có hậu tố _BOT; tọa độ vẫn nhìn từ mặt trên.
+    Có `design` → vẽ khung bản vẽ + khung tên mẫu công ty bao quanh chi tiết (chi tiết vẫn 1:1,
+    gốc 0,0 không đổi; khung phóng 1:k nếu chi tiết lớn hơn khổ giấy). paper: 'auto'/A4…A0
+    (mặc định theo cài đặt `drawing_paper`); frame=False để tắt khung.
     """
     import ezdxf
     path = Path(path)
@@ -641,8 +690,36 @@ def export_part_dxf(part: JigPart, path: Path) -> Path:
     text(f"{part.part_no} - {part.name}", x0, y1 + 8, h=3.5)
     text(f"{part.material} DÀY {fmt(part.thickness)} - PHÔI {fmt(part.stock_x)}x{fmt(part.stock_y)} - "
          f"SL {part.qty}/BỘ - GỐC (0,0) = GÓC DƯỚI-TRÁI PHÔI, Z0 MẶT TRÊN", x0, y1 + 3, h=2.0)
+    if design is not None and frame is not False:
+        _add_frame(doc, part, design, db, paper, (x0, y0, x1, y1 + 12))
     doc.saveas(str(path))
     return path
+
+
+def _setting(db, key: str, default: str) -> str:
+    if db is None:
+        return default
+    try:
+        return db.get_setting(key, default) or default
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _add_frame(doc, part: JigPart, design: JigDesign, db, paper: str | None, bbox) -> None:
+    from .titleblock import (BORDER, PAPER_SIZES, add_frame_dxf, choose_sheet, load_template, template_path,
+                             title_values)
+    if _setting(db, "drawing_frame_dxf", "1") in ("0", "false", "False"):
+        return
+    tpl = load_template(template_path(db))
+    x0, y0, x1, y1 = bbox
+    name, k = choose_sheet(x1 - x0, y1 - y0, tpl, paper or _setting(db, "drawing_paper", "auto"))
+    W, H = PAPER_SIZES[name]
+    from .titleblock import drawing_area
+    aw, ah = drawing_area(W, H, tpl)
+    # tâm vùng vẽ (trên dải khung tên) trùng tâm chi tiết
+    cx_area, cy_area = W / 2, H - BORDER - 8 - ah / 2
+    origin = ((x0 + x1) / 2 - cx_area * k, (y0 + y1) / 2 - cy_area * k)
+    add_frame_dxf(doc, title_values(design, part, db), name, k, origin, tpl)
 
 
 def _centroid(poly):
@@ -651,8 +728,9 @@ def _centroid(poly):
     return p.x, p.y
 
 
-def export_design_dxf(design: JigDesign, out_dir: Path) -> list[Path]:
-    """Xuất DXF cho mọi chi tiết CNC: <out_dir>/<part_no>.dxf."""
+def export_design_dxf(design: JigDesign, out_dir: Path, db=None, paper: str | None = None) -> list[Path]:
+    """Xuất DXF (có khung tên) cho mọi chi tiết CNC: <out_dir>/<part_no>.dxf."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    return [export_part_dxf(p, out_dir / f"{p.part_no}.dxf") for p in design.parts if p.make == "cnc"]
+    return [export_part_dxf(p, out_dir / f"{p.part_no}.dxf", design, db, paper)
+            for p in design.parts if p.make == "cnc"]

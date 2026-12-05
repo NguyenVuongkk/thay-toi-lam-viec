@@ -17,7 +17,10 @@
 
 ## Kiểm tra
 - Test: `python -m pytest tests -q` (UI test cần `QT_QPA_PLATFORM=offscreen`). Dữ liệu mẫu: `samples/demo_board.zip`.
-- Build EXE: GitHub Actions `Build Windows EXE` (chạy tay qua `gh workflow run build-windows.yml --ref main`), có bước `--selftest` mở thử exe.
+- Build EXE: GitHub Actions `Build Windows EXE` (chạy tay qua `gh workflow run build-windows.yml --ref main`): job `test-linux` chạy đủ test kể cả giao diện (cài thư viện đồ họa bằng `scripts/cai_thu_vien_linux.sh`, `SMTJIG_REQUIRE_UI=1`), rồi build exe + `--selftest` + bộ cài Inno Setup (`installer/SMTJigManager.iss`). Đẩy tag `v<phiên bản>` (khớp `smtjig/__init__.py`) → tạo GitHub Release kèm `SMTJigManager-Setup-x.y.z.exe` + `latest.json`.
+- Cập nhật phần mềm: `smtjig/updater.py` + `ui/update_dialog.py` (Trợ giúp → Kiểm tra bản cập nhật; tự kiểm tra 1 lần/ngày lúc mở). Nguồn `update_source`: `github:chủ/kho`, URL latest.json, hoặc thư mục ổ mạng. Muốn phát hành bản mới: tăng `__version__` rồi đẩy tag.
+- Máy Linux thiếu thư viện đồ họa: `tests/conftest.py` tự bỏ qua test giao diện kèm hướng dẫn (không vỡ cả bộ test).
+- Bộ Gerber thật của khách: `scripts/them_bo_gerber_test.py <zip> <loại_jig> <tên>` → `tests/gerber_khach/<loại>/<tên>/expect.json`; test `tests/test_gerber_khach.py`. File khách bị `.gitignore` chặn (kho công khai); để ổ riêng qua `SMTJIG_GERBER_KHACH`.
 - Comment trong G-code chỉ dùng ASCII in hoa không dấu.
 
 ## Git

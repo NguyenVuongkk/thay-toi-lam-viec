@@ -257,6 +257,9 @@ class MainWindow(QMainWindow):
         a = QAction("Mở thư mục dữ liệu", self)
         a.triggered.connect(self.open_data_dir)
         mh.addAction(a)
+        a = QAction("Kiểm tra bản cập nhật...", self)
+        a.triggered.connect(self.show_update)
+        mh.addAction(a)
         mh.addSeparator()
         a = QAction("Giới thiệu", self)
         a.triggered.connect(self.show_about)
@@ -288,6 +291,10 @@ class MainWindow(QMainWindow):
         from ..documents.pdf import open_file
         if not open_file(self.db.data_dir):
             QMessageBox.information(self, "Thư mục dữ liệu", f"Dữ liệu được lưu tại:\n{self.db.data_dir}")
+
+    def show_update(self) -> None:
+        from .update_dialog import UpdateDialog
+        UpdateDialog(self.db, self).exec()
 
     def show_about(self) -> None:
         from .. import __version__ as ver  # type: ignore[attr-defined]
@@ -327,6 +334,9 @@ def main() -> int:
     if rep is not None and (rep.repaired or not rep.ok):
         QMessageBox.warning(w, "Đã kiểm tra & sửa cơ sở dữ liệu", rep.text())
     QTimer.singleShot(3000, w.auto_backup)
+    if "--no-update-check" not in sys.argv:
+        from .update_dialog import start_auto_check
+        QTimer.singleShot(8000, lambda: start_auto_check(w))
     return app.exec()
 
 

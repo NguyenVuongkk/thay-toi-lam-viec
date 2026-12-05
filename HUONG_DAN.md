@@ -7,6 +7,14 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 
 **Yêu cầu máy tính:** Windows 10/11 64-bit, RAM từ 8 GB, ổ cứng trống khoảng 2 GB, máy in A4.
 
+**Cách 0 — bộ cài (khuyên dùng):** tải `SMTJigManager-Setup-x.y.z.exe` ở trang Releases của kho GitHub
+(hoặc ổ mạng xưởng), nhấp đúp → Next → Install. Không cần quyền quản trị. Gỡ cài đặt **không xóa dữ liệu**.
+
+**Cập nhật:** phần mềm tự kiểm tra bản mới mỗi ngày một lần khi mở; có bản mới sẽ hỏi
+"Tải & cài đặt / Bỏ qua bản này / Để sau". Bấm cài: phần mềm tự sao lưu dữ liệu, tải bộ cài, đóng lại, cài và mở lại.
+Kiểm tra tay hoặc đổi nguồn: menu **Trợ giúp → Kiểm tra bản cập nhật...**. Xưởng không có Internet: chép
+`SMTJigManager-Setup-x.y.z.exe` + `latest.json` lên ổ mạng chung, nhập đường dẫn thư mục đó làm "Nguồn cập nhật".
+
 **Cách 1 — chạy từ mã nguồn (dễ cập nhật, sửa đổi):**
 1. Cài Python 3.12 từ https://www.python.org/downloads/. Khi cài, **tick "Add python.exe to PATH"**.
 2. Giải nén thư mục `smtjig_app` vào ví dụ `D:\SMTJigManager`.
@@ -16,6 +24,7 @@ pallet hàn sóng, carrier reflow, jig đỡ in kem, đồ gá phân bản/route
 1. Làm bước 1–2 ở trên.
 2. Nhấp đúp `dong_goi_exe.bat`.
 3. Copy nguyên thư mục `dist\SMTJigManager` sang máy khác rồi chạy `SMTJigManager.exe`.
+   Nếu máy đã cài Inno Setup 6, file bộ cài `dist\SMTJigManager-Setup-x.y.z.exe` cũng được tạo luôn.
 
 **Dữ liệu** lưu tại `%APPDATA%\SMTJigManager`:
 - `smtjig.db` là cơ sở dữ liệu.

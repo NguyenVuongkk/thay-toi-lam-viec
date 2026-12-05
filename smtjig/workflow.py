@@ -279,7 +279,7 @@ def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
         dxf = None
         if p.make == "cnc":
             try:
-                dxf = str(export_part_dxf(p, dxf_dir / f"{p.part_no}.dxf"))
+                dxf = str(export_part_dxf(p, dxf_dir / f"{p.part_no}.dxf", design, db))
             except Exception as e:  # noqa: BLE001
                 warns.append(f"Lỗi xuất DXF {p.part_no}: {e}")
         pid = db.insert("jig_parts", order_id=order_id, design_id=drow["id"], part_no=p.part_no, name=p.name,
@@ -302,6 +302,14 @@ def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
             warns += [f"{p.part_no} O{pg.program_no}: {w}" for w in pg.warnings]
             n_progs += 1
 
+    step_dir = None
+    try:
+        res3d = export_step(db, order_id, design)
+        step_dir = odir / "step"
+        warns += res3d.collisions
+    except Exception as e:  # noqa: BLE001
+        warns.append(f"Chưa xuất được STEP 3D: {e}")
+
     plan_materials_for_order(db, order_id, design)
     po_ids = auto_create_pos(db)
     create_jobs_for_order(db, order_id)
@@ -311,7 +319,19 @@ def approve_and_release(db: Database, order_id: int, comment: str = "") -> dict:
         db.update("orders", order_id, promised_date=str(prog["est_delivery"]))
     O._log(db, order_id, f"Phát lệnh sản xuất: {n_parts} chi tiết, {n_progs} chương trình CNC, {len(po_ids)} PO mới")
     return {"parts": n_parts, "programs": n_progs, "po_ids": po_ids, "schedule": sched,
-            "progress": prog, "warnings": warns, "dxf_dir": dxf_dir, "nc_dir": nc_dir}
+            "progress": prog, "warnings": warns, "dxf_dir": dxf_dir, "nc_dir": nc_dir, "step_dir": step_dir}
+
+
+def export_step(db: Database, order_id: int, design: Optional[JigDesign] = None):
+    """Xuất STEP 3D từng chi tiết + bản lắp ráp (kèm kiểm tra va chạm) vào <thư mục đơn>/step."""
+    from .design.step3d import export_design_step
+    if design is None:
+        ld = O.latest_design(db, order_id)
+        if not ld:
+            raise ValueError("Chưa có thiết kế")
+        design = ld[1]
+    board = load_board(db, order_id)
+    return export_design_step(design, board, O.order_dir(db, order_id) / "step")
 
 
 def deliver(db: Database, order_id: int, qty: Optional[int] = None, receiver: str = "", note: str = "") -> tuple[int, Path]:

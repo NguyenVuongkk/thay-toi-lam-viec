@@ -1039,4 +1039,7 @@ def generate_design(board: BoardData, jig_type: str, order_code: str, quantity: 
     db         : Database (tùy chọn) — đọc setting 'pins_make' và danh mục vật liệu
     params     : ghi đè tham số trong rules.py (VD {"thickness": 10, "comp_clearance_xy": 1.0})
     """
-    return _Builder(board, jig_type, order_code, quantity, db, params).build()
+    from .dfm import apply_to_design
+    design = _Builder(board, jig_type, order_code, quantity, db, params).build()
+    apply_to_design(design, db, params)   # kiểm tra quy tắc thiết kế → design.params['dfm'] + ghi chú
+    return design

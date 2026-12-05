@@ -13,7 +13,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller pytest
       - run: python -m pytest tests -q --ignore=tests/test_ui_main.py --ignore=tests/test_ui_pages.py
-      - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" run.py
+      - run: pyinstaller --noconfirm --windowed --name SMTJigManager --collect-submodules smtjig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" --collect-all OCP run.py
       - name: Mo thu file exe (selftest)
         shell: pwsh
         run: |

@@ -315,7 +315,16 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "sched_group_window_days": "2",
     "qc_minutes_base": "20",
     "qc_minutes_per_set": "10",
+    # --- bản vẽ (khung tên theo mẫu công ty)
+    "drawing_designer": "Nguyễn Vương",
+    "drawing_paper": "auto",            # auto / A4 / A3 / A2 / A1 / A0
+    "drawing_frame_dxf": "1",           # 1 = DXF có khung tên
+    "drawing_template_path": "",        # trống = mẫu có sẵn resources/templates/khung_ban_ve_mau.dxf
+    "surface_treatment_map": "",        # ví dụ: Nhôm=Anode đen;POM=Không
 }
+# ngưỡng kiểm tra quy tắc thiết kế (dfm_*)
+from .design.dfm import DFM_DEFAULTS as _DFM  # noqa: E402
+DEFAULT_SETTINGS.update(_DFM)
 
 
 class Database:

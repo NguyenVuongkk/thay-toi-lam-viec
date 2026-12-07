@@ -386,7 +386,7 @@ class ComponentDimsDialog(QDialog):
             "Nguồn hiện tại", "Mã linh kiện (MPN)"]
     C_THT, C_UNSURE, C_SRC, C_MPN = 6, 7, 8, 9
 
-    def __init__(self, db: Database, order_id: int, board: BoardData, only: Optional[list[str]] = None, parent=None):
+    def __init__(self, db: Database, order_id: Optional[int], board: BoardData, only: Optional[list[str]] = None, parent=None):
         super().__init__(parent)
         self.db, self.order_id, self.board = db, order_id, board
         self.only = only
@@ -611,8 +611,11 @@ class ComponentDimsDialog(QDialog):
             n = 0
             for pkg, L, Wd, H, tht, unsure, pn in todo:
                 e = env[normalize_package(pkg) or pkg]
-                n += W.set_component_dims(self.db, self.order_id, pkg, L, Wd, H, is_tht=tht, part_number=pn,
-                                          sure=not (unsure or e[3]), lib_dims=(e[0], e[1], e[2]))
+                kw = dict(is_tht=tht, part_number=pn, sure=not (unsure or e[3]), lib_dims=(e[0], e[1], e[2]))
+                if self.order_id is None:      # không gắn đơn hàng (phần mềm pallet hàn sóng riêng)
+                    n += W.apply_component_dims(self.db, self.board, pkg, L, Wd, H, **kw)
+                else:
+                    n += W.set_component_dims(self.db, self.order_id, pkg, L, Wd, H, **kw)
             self.updated = n
         except Exception as e:  # noqa: BLE001
             error_box(self, "Không lưu được kích thước", e)

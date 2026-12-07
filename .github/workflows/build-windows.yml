@@ -71,6 +71,17 @@ jobs:
           7z a -tzip -mx=9 SMTJigManager-windows.zip .\dist\SMTJigManager | Select-Object -Last 3
           "{0:N1} MB" -f ((Get-Item SMTJigManager-windows.zip).Length / 1MB)
 
+      - name: Build phan mem rieng Wave Pallet Designer (thiet ke pallet han song)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --windowed --name WavePalletDesigner --collect-submodules smtjig --collect-submodules wavejig --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.backends.backend_qtagg --collect-data ezdxf --collect-data matplotlib --add-data "samples/demo_board.zip;samples" --add-data "smtjig/resources;smtjig/resources" run_wave.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python installer/thu_gon.py dist/WavePalletDesigner
+          $p = Start-Process dist\WavePalletDesigner\WavePalletDesigner.exe -ArgumentList '--selftest','selftest_wave.txt' -Wait -PassThru
+          Get-Content selftest_wave.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+          7z a -tzip -mx=9 WavePalletDesigner-windows.zip .\dist\WavePalletDesigner | Select-Object -Last 3
+
       - name: Dong goi bo cai (Inno Setup)
         shell: pwsh
         run: |
@@ -95,8 +106,8 @@ jobs:
             $tag = "build-" + (Get-Date -Format "yyyyMMdd") + "-${{ github.run_number }}"
             $title = "Ban tu dong $ver " + (Get-Date -Format "dd/MM/yyyy") + " #${{ github.run_number }} ($sha)"
           }
-          $notes = "Phien ban $ver - build tu commit $sha`: $msg`n`nCai moi: SMTJigManager-Setup-$ver.exe`nHoac: SMTJigManager-windows.zip -> giai nen -> chay SMTJigManager.exe"
-          gh release create $tag SMTJigManager-windows.zip "dist/SMTJigManager-Setup-$ver.exe" dist/latest.json --target "${{ github.sha }}" --title $title --notes $notes --latest
+          $notes = "Phien ban $ver - build tu commit $sha`: $msg`n`nCai moi: SMTJigManager-Setup-$ver.exe`nHoac: SMTJigManager-windows.zip -> giai nen -> chay SMTJigManager.exe`nPhan mem rieng thiet ke pallet han song: WavePalletDesigner-windows.zip -> giai nen -> chay WavePalletDesigner.exe"
+          gh release create $tag SMTJigManager-windows.zip WavePalletDesigner-windows.zip "dist/SMTJigManager-Setup-$ver.exe" dist/latest.json --target "${{ github.sha }}" --title $title --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Xoa ban tu dong cu (giu 10 ban moi nhat)
@@ -116,6 +127,7 @@ jobs:
           name: SMTJigManager-windows
           path: |
             SMTJigManager-windows.zip
+            WavePalletDesigner-windows.zip
             dist/SMTJigManager-Setup-*.exe
             dist/latest.json
           retention-days: 7

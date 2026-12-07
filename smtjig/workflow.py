@@ -119,12 +119,23 @@ def set_component_dims(db: Database, order_id: int, package: str, length: float,
     và khi thiết kế hốc tránh được khoét sâu thêm `comp_unsure_extra_z` cho an toàn.
     lib_dims: (L, W, H) ghi vào thư viện nếu khác giá trị trên bảng mạch (VD bao lớn nhất khi nhiều
     tên package như R_0805/C_0805 dùng chung một mục thư viện)."""
+    board = load_board(db, order_id)
+    n = apply_component_dims(db, board, package, length, width, height, is_tht, part_number, sure, lib_dims)
+    if board is not None:
+        save_board(db, order_id, board)
+    return n
+
+
+def apply_component_dims(db: Database, board: Optional[BoardData], package: str, length: float, width: float,
+                         height: float, is_tht: bool = False, part_number: str = "", sure: bool = True,
+                         lib_dims: Optional[tuple[float, float, float]] = None) -> int:
+    """Học kích thước package vào thư viện + cập nhật linh kiện cùng package trên `board` (trong bộ nhớ,
+    không cần đơn hàng — dùng chung cho phần mềm thiết kế pallet hàn sóng riêng)."""
     from .library.components import CONF_TENTATIVE, ComponentLibrary
     lib = ComponentLibrary(db)
     src = "manual" if sure else "tentative"
     lL, lW, lH = lib_dims or (length, width, height)
     lib.learn(package, lL, lW, lH, is_tht=is_tht, part_number=part_number or None, source=src)
-    board = load_board(db, order_id)
     if board is None:
         return 0
     n = 0
@@ -133,7 +144,6 @@ def set_component_dims(db: Database, order_id: int, package: str, length: float,
             c.length, c.width, c.height, c.is_tht = float(length), float(width), float(height), bool(is_tht)
             c.dims_source, c.dims_confidence = src, (1.0 if sure else CONF_TENTATIVE)
             n += 1
-    save_board(db, order_id, board)
     return n
 
 

@@ -82,6 +82,17 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
           7z a -tzip -mx=9 WavePalletDesigner-windows.zip .\dist\WavePalletDesigner | Select-Object -Last 3
 
+      - name: Build phan mem rieng DXF to NC (xuat chuong trinh CNC tu DXF)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --windowed --name DXFtoNC --collect-submodules dxfnc --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import matplotlib.path --collect-data ezdxf run_dxfnc.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python installer/thu_gon.py dist/DXFtoNC
+          $p = Start-Process dist\DXFtoNC\DXFtoNC.exe -ArgumentList '--selftest','selftest_dxfnc.txt' -Wait -PassThru
+          Get-Content selftest_dxfnc.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+          7z a -tzip -mx=9 DXFtoNC-windows.zip .\dist\DXFtoNC | Select-Object -Last 3
+
       - name: Dong goi bo cai (Inno Setup)
         shell: pwsh
         run: |
@@ -106,8 +117,8 @@ jobs:
             $tag = "build-" + (Get-Date -Format "yyyyMMdd") + "-${{ github.run_number }}"
             $title = "Ban tu dong $ver " + (Get-Date -Format "dd/MM/yyyy") + " #${{ github.run_number }} ($sha)"
           }
-          $notes = "Phien ban $ver - build tu commit $sha`: $msg`n`nCai moi: SMTJigManager-Setup-$ver.exe`nHoac: SMTJigManager-windows.zip -> giai nen -> chay SMTJigManager.exe`nPhan mem rieng thiet ke pallet han song: WavePalletDesigner-windows.zip -> giai nen -> chay WavePalletDesigner.exe"
-          gh release create $tag SMTJigManager-windows.zip WavePalletDesigner-windows.zip "dist/SMTJigManager-Setup-$ver.exe" dist/latest.json --target "${{ github.sha }}" --title $title --notes $notes --latest
+          $notes = "Phien ban $ver - build tu commit $sha`: $msg`n`nCai moi: SMTJigManager-Setup-$ver.exe`nHoac: SMTJigManager-windows.zip -> giai nen -> chay SMTJigManager.exe`nPhan mem rieng thiet ke pallet han song: WavePalletDesigner-windows.zip -> giai nen -> chay WavePalletDesigner.exe`nPhan mem rieng xuat NC tu DXF: DXFtoNC-windows.zip -> giai nen -> chay DXFtoNC.exe"
+          gh release create $tag SMTJigManager-windows.zip WavePalletDesigner-windows.zip DXFtoNC-windows.zip "dist/SMTJigManager-Setup-$ver.exe" dist/latest.json --target "${{ github.sha }}" --title $title --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Xoa ban tu dong cu (giu 10 ban moi nhat)
@@ -128,6 +139,7 @@ jobs:
           path: |
             SMTJigManager-windows.zip
             WavePalletDesigner-windows.zip
+            DXFtoNC-windows.zip
             dist/SMTJigManager-Setup-*.exe
             dist/latest.json
           retention-days: 7
